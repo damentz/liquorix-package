@@ -90,6 +90,8 @@ make build-binary DISTRO=ubuntu RELEASE=resolute
 
 If the build completes successfully, Debian packages will be found under `artifacts/debian/<release>`.
 
+The Arch Linux build renders its PKGBUILD from `scripts/archlinux/pkg/PKGBUILD.in` for the release in `linux-liquorix/debian/changelog` and builds that, so the release must be tagged and on GitHub (the PKGBUILD downloads the tag archive).  `PKGREL=2 make build-binary-arch` sets the package release.  The packages and repository database end up in `artifacts/archlinux/latest/liquorix.tar`, and the rendered `PKGBUILD`, `.SRCINFO` and `linux-lqx.install` in `artifacts/archlinux/latest/aur/`.
+
 At this time, only AMD64 is supported and is the only architecture that will build successfully.
 
 ### Releasing
@@ -126,6 +128,16 @@ sudo dnf install kernel-liquorix kernel-liquorix-modules kernel-liquorix-devel
 ```
 
 The Liquorix kernel becomes the default boot entry and stays default when stock Fedora kernels update.  Set `UPDATEDEFAULT=no` in `/etc/sysconfig/kernel` to opt out.  Secure Boot must be disabled.
+
+### Arch Linux and the AUR
+
+The `linux-lqx` PKGBUILD lives here, in `scripts/archlinux/pkg/`.  The [AUR package](https://aur.archlinux.org/packages/linux-lqx) and its mirror [damentz/linux-lqx](https://github.com/damentz/linux-lqx) are generated from it; don't edit them by hand.
+
+Pushing a release tag starts the `BuildArchlinux` Jenkins job, like the Debian, Ubuntu and Fedora jobs.  It renders the PKGBUILD for the tag (`scripts/archlinux/render-pkgbuild.sh`), builds and signs the packages, publishes them to `https://liquorix.net/archlinux/`, and only then commits the PKGBUILD, `.SRCINFO` and `linux-lqx.install` to the AUR and the GitHub mirror (`scripts/archlinux/push-aur.sh`).  The commit's subject is the version, e.g. `7.3.7.lqx1-1`.
+
+- **Arch-only rebuild:** run `BuildArchlinux` by hand with `PKGREL` raised (`2`, `3`, ...).  It builds the newest release on the default branch, or `BRANCH`.  The AUR never goes back to a lower version.
+- **Build without publishing:** `SKIP_PUBLISH=true`.  `PUSH_AUR=false` publishes the repository but leaves the AUR alone.
+- **Porting a change from Arch's [`linux` PKGBUILD](https://gitlab.archlinux.org/archlinux/packaging/packages/linux):** edit `scripts/archlinux/pkg/PKGBUILD.in`, keeping the `@...@` placeholders.  `scripts/tests/test-arch-render.sh` compares the rendering with the 7.3.7.lqx1-1 release in `scripts/tests/fixtures/arch-7.3-9/PKGBUILD`, so make the same change there and run `make test`.  The change reaches the AUR with the next release, or with an Arch-only rebuild.  To add a placeholder, fill it in in `render-pkgbuild.sh`.
 
 ### Cleanup
 
