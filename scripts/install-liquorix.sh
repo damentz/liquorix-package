@@ -48,22 +48,23 @@ log INFO "Possible distributions: $dists"
 case "$dists" in
 *arch*)
     gpg_key='9AE4078033F8024D'
-    sudo pacman-key --keyserver hkps://keyserver.ubuntu.com --recv-keys $gpg_key
-    sudo pacman-key --lsign-key $gpg_key
+    pacman-key --keyserver hkps://keyserver.ubuntu.com --recv-keys $gpg_key
+    pacman-key --lsign-key $gpg_key
     log INFO "Liquorix keyring added to pacman-key"
 
     repo_file='/etc/pacman.conf'
     if ! grep -q 'liquorix.net/archlinux' /etc/pacman.conf; then
         # shellcheck disable=SC2016
         echo -e '\n[liquorix]\nServer = https://liquorix.net/archlinux/$repo/$arch' |\
-            sudo tee -a "$repo_file"
+            tee -a "$repo_file"
         log INFO "Liquorix repository added successfully to $repo_file"
     else
         log INFO "Liquorix repo already configured in $repo_file, skipped add step"
     fi
 
-    if ! pacman -Q | grep -q linux-lqx; then
-        sudo pacman -Sy --noconfirm linux-lqx linux-lqx-headers
+    if ! pacman -Qq linux-lqx > /dev/null 2>&1; then
+        log INFO "Installing the Liquorix kernel includes a full system upgrade (pacman -Syu)"
+        pacman -Syu --noconfirm linux-lqx linux-lqx-headers
         log INFO "Liquorix kernel installed successfully"
     else
         log INFO "Liquorix kernel already installed"
@@ -71,7 +72,7 @@ case "$dists" in
 
     grub_cfg='/boot/grub/grub.cfg'
     if [ -f "$grub_cfg" ]; then
-        if sudo grub-mkconfig -o "$grub_cfg"; then
+        if grub-mkconfig -o "$grub_cfg"; then
             log INFO "GRUB updated successfully"
         else
             log ERROR "GRUB update failed"
