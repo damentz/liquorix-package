@@ -92,6 +92,18 @@ If the build completes successfully, Debian packages will be found under `artifa
 
 At this time, only AMD64 is supported and is the only architecture that will build successfully.
 
+### Releasing
+
+A release is cut from a signed Liquorix tag in the [zen-kernel](https://github.com/zen-kernel/zen-kernel) checkout (`../zen-kernel` by default, or `ZEN_KERNEL_DIR`):
+
+1. In zen-kernel, on the branch to release: `../liquorix-package/scripts/zk-cut-release.sh lqxN` sets `EXTRAVERSION`, commits, and creates and pushes the signed tag `vX.Y.Z-lqxN` (push the branch yourself).
+2. In zen-kernel: `../liquorix-package/scripts/zk-update-assets.sh lqxN` uploads `vX.Y.Z-lqxN.patch.xz` and its signature as a GitHub release.
+3. Here, on a clean `X.Y/master` that matches `origin`: `scripts/release.sh vX.Y.Z-lqxN` (or `make release ZEN_TAG=vX.Y.Z-lqxN`).
+
+`release.sh` commits the new `debian/patches/zen/` patch and `series` entry, the `abiname` bump and a changelog entry (`merge vX.Y.Z` for a stable update; add bullets with `-m`, sub-items with `-m '  text'`, or edit with `-e`), runs `scripts/version check` and `make test`, creates the signed tag `X.Y-R`, shows the result and asks before `git push --atomic origin X.Y/master X.Y-R`. That push starts the Debian, Ubuntu and Fedora builds in Jenkins. Use `-n` for a dry run and `--no-push` to stop before pushing; see `scripts/release.sh -h`. If a check fails, nothing is tagged or pushed, and `git reset --hard origin/X.Y/master` undoes the commits.
+
+A new kernel series is not handled by the script and stays manual: refresh the config and the Debian patches, create the `X.Y/master` branch with a `linux-liquorix (X.Y-1)` changelog entry, and make it the default branch on GitHub.
+
 ### Package Signing
 
 Package signing is optional.  If GnuPG is not installed or no signing key is configured, builds will complete successfully and skip signing with a warning.
