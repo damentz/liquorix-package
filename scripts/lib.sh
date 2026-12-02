@@ -90,3 +90,51 @@ gpg_docker_flags() {
 
     echo "$flags"
 }
+
+# Check whether a local Docker image exists.
+# Usage: image_exists liquorix_amd64/debian/trixie
+image_exists() {
+    docker image inspect "$1" > /dev/null 2>&1
+}
+
+# Update a build image in place if it exists, otherwise build it from a Dockerfile with $dir_base
+# as the context.  A failed update is not committed and returns non-zero.
+# Usage: bootstrap_image <image> <update command> <dockerfile> [docker build args...]
+bootstrap_image() {
+    local image="$1" update_command="$2" dockerfile="$3"
+    shift 3
+
+    if image_exists "$image"; then
+        log_info "$image: Docker image already built, performing update."
+        local container_id status
+        container_id=$(docker run --net='host' -d "$image" bash -c "$update_command")
+
+        log_info "$image: Waiting for container - $container_id"
+        status=$(docker wait "$container_id")
+
+        if [[ "$status" != 0 ]]; then
+            log_error "$image: Update failed with exit status $status, not committing it"
+            docker logs "$container_id" >&2 || true
+            log_info "$image: Removing container - $container_id"
+            docker container rm "$container_id" > /dev/null
+            return 1
+        fi
+
+        log_info "$image: Committing updated container to repository"
+        docker commit -m "Update system packages" "$container_id" "$image" > /dev/null
+
+        log_info "$image: Removing container - $container_id"
+        docker container rm "$container_id" > /dev/null
+    else
+        log_info "$image: Docker image not found, building with Dockerfile."
+        docker buildx build \
+            --network="host" \
+            --no-cache \
+            --progress=quiet \
+            -f "$dockerfile" \
+            -t "$image" \
+            --pull=true \
+            "$@" \
+            "${dir_base:?}"/
+    fi
+}

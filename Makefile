@@ -138,3 +138,4 @@ test: ## Run script tests
 	$(SCRIPTS)/tests/test-repo-prune.sh
 	$(SCRIPTS)/tests/test-push-jobs.sh
 	$(SCRIPTS)/tests/test-merge-branches.sh
+	$(SCRIPTS)/tests/test-bootstrap-image.sh
