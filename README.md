@@ -131,9 +131,9 @@ The Liquorix kernel becomes the default boot entry and stays default when stock 
 
 ### Arch Linux and the AUR
 
-The `linux-lqx` PKGBUILD lives here, in `scripts/archlinux/pkg/`.  The [AUR package](https://aur.archlinux.org/packages/linux-lqx) and its mirror [damentz/linux-lqx](https://github.com/damentz/linux-lqx) are generated from it; don't edit them by hand.
+The `linux-lqx` PKGBUILD lives here, in `scripts/archlinux/pkg/`.  The [AUR package](https://aur.archlinux.org/packages/linux-lqx) is generated from it; don't edit it by hand.
 
-Pushing a release tag starts the `BuildArchlinux` Jenkins job, like the Debian, Ubuntu and Fedora jobs.  It renders the PKGBUILD for the tag (`scripts/archlinux/render-pkgbuild.sh`), builds and signs the packages, publishes them to `https://liquorix.net/archlinux/`, and only then commits the PKGBUILD, `.SRCINFO` and `linux-lqx.install` to the AUR and the GitHub mirror (`scripts/archlinux/push-aur.sh`).  The commit's subject is the version, e.g. `7.3.7.lqx1-1`.
+Pushing a release tag starts the `BuildArchlinux` Jenkins job, like the Debian, Ubuntu and Fedora jobs.  It renders the PKGBUILD for the tag (`scripts/archlinux/render-pkgbuild.sh`), builds and signs the packages, publishes them to `https://liquorix.net/archlinux/`, and only then commits the PKGBUILD, `.SRCINFO` and `linux-lqx.install` to the AUR (`scripts/archlinux/push-aur.sh`).  The commit's subject is the version, e.g. `7.3.7.lqx1-1`.
 
 - **Arch-only rebuild:** run `BuildArchlinux` by hand with `PKGREL` raised (`2`, `3`, ...).  It builds the newest release on the default branch, or `BRANCH`.  The AUR never goes back to a lower version.
 - **Build without publishing:** `SKIP_PUBLISH=true`.  `PUSH_AUR=false` publishes the repository but leaves the AUR alone.

@@ -1,17 +1,15 @@
 #!/bin/bash
 
-# Commit a built linux-lqx PKGBUILD to the AUR, then fast-forward the GitHub mirror to the same commit.  The AUR is
-# the source of truth; neither remote is ever forced.  Running it again after a success, or after only the AUR push
-# went through, finishes the job without a second commit.
+# Commit a built linux-lqx PKGBUILD to the AUR.  The push is never forced, and running it again after a success
+# makes no second commit.
 #
 #     push-aur.sh DIR
 #
 # DIR holds the PKGBUILD, .SRCINFO and linux-lqx.install of the build (artifacts/archlinux/latest/aur).
 #
 #     AUR_REMOTE       default ssh://aur@aur.archlinux.org/linux-lqx.git
-#     GITHUB_REMOTE    default git@github.com:damentz/linux-lqx.git
-#     GIT_SSH_COMMAND  the key and known_hosts for both
-#     DRY_RUN=true     do everything except the pushes
+#     GIT_SSH_COMMAND  the key and known_hosts for it
+#     DRY_RUN=true     do everything except the push
 
 set -euo pipefail
 
@@ -22,11 +20,10 @@ source "$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )/../lib.sh"
 
 declare src=${1:-}
 declare aur=${AUR_REMOTE:-ssh://aur@aur.archlinux.org/$package_name.git}
-declare github=${GITHUB_REMOTE:-git@github.com:damentz/$package_name.git}
 declare -a files=(PKGBUILD .SRCINFO "$package_name.install")
 
 if [[ -z "$src" ]]; then
-    sed -n '3,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
+    sed -n '3,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2
     exit 2
 fi
 for file in "${files[@]}"; do
@@ -89,22 +86,12 @@ else
     git show --stat --format='%h %an <%ae>: %s' HEAD
 fi
 
-# Checked before pushing anything, so a mirror that went its own way stops the push to both
-log_info "Fetching $github"
-git fetch -q "$github" master
-if ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
-    log_error "$github master ($(git rev-parse --short FETCH_HEAD)) is not in the AUR's history, the two diverged." \
-        "Bring them back together by hand, this never forces a push."
-    exit 1
-fi
-
 declare head
 head=$(git rev-parse --short HEAD)
 if [[ "${DRY_RUN:-}" == true ]]; then
-    log_info "DRY_RUN: would push $head ($version) to master of $aur and $github"
+    log_info "DRY_RUN: would push $head ($version) to master of $aur"
     exit 0
 fi
 
 git push "$aur" HEAD:master
-git push "$github" HEAD:master
-log_info "$head ($version) is on master of $aur and $github"
+log_info "$head ($version) is on master of $aur"
