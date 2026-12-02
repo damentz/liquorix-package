@@ -7,11 +7,16 @@ source "$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )/env.sh"
 # shellcheck source=../lib.sh
 source "$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )/../lib.sh"
 
-# shellcheck disable=SC2154  # assigned in env.sh via eval
+# shellcheck disable=SC2154  # version_* assigned in env.sh via eval
 if [[ ! -f "$dir_base/$package_source" ]]; then
     log_warn "Missing source file: $dir_base/$package_source, downloading now."
-    curl -fL --retry 3 -o "$dir_base/$package_source" "https://cdn.kernel.org/pub/linux/kernel/v${version_major}.x/linux-${version_kernel}.tar.xz"
+    # A partial download never takes the final name, so a rerun downloads it again
+    curl -fL --retry 3 -o "$dir_base/$package_source.part" "https://cdn.kernel.org/pub/linux/kernel/v${version_major}.x/linux-${version_kernel}.tar.xz"
+    mv "$dir_base/$package_source.part" "$dir_base/$package_source"
 fi
+
+# Always, also for a tarball that was already here
+"$dir_base/scripts/verify-kernel-source.sh" "$dir_base/$package_source" "$version_kernel"
 
 # Verify liquorix patch exists
 # shellcheck disable=SC2154  # assigned in env.sh via eval
