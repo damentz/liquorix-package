@@ -1,24 +1,46 @@
-// Commits checked out in the first stage
-def lqxCommit = ''
-def pkgCommit = ''
+// The liquorix-package commit, package release and version found in the first stage, shared by every node
+def commit = ''
+def pkgrel = ''
+def version = ''
+
+// "Restart from Stage" skips the stages before it and the variables they set, so read them back from
+// Prepare's stash.  Needs a workspace.
+def restore = {
+    def state = lqx.loadState()
+    commit = state.commit
+    pkgrel = state.pkgrel
+    version = state.version
+    currentBuild.displayName = "#${env.BUILD_NUMBER} - v${version}"
+    echo "Restarted at ${commit}, ${version}"
+}
 
 pipeline {
-    agent {
-        node {
-            label 'ec2-build'
-            // Everything runs on one spot host; if it's reclaimed mid-run, redo the run on a fresh one
-            retries 3
-        }
-    }
+    agent none
 
     options {
+        // Each run updates the shared pacman repository and the AUR
+        disableConcurrentBuilds()
         // Keep packages around so "Restart from Stage" reuses them instead of rebuilding
         preserveStashes(buildCount: 3)
         timestamps()
     }
 
     parameters {
+        string(name: 'PKGREL', defaultValue: '1', description: 'Package release; raise it to rebuild a liquorix-package release for Arch only')
+        string(name: 'BRANCH', defaultValue: '', description: 'Branch to build on manual runs (empty: default branch)')
         booleanParam(name: 'SKIP_PUBLISH', defaultValue: false, description: 'Build only, publish nothing (for testing)')
+        booleanParam(name: 'PUSH_AUR', defaultValue: true, description: 'After publishing, commit the PKGBUILD to the AUR and github.com/damentz/linux-lqx')
+    }
+
+    triggers {
+        // GitHub push webhook, only release tags (e.g. 7.2-13) start a build
+        GenericTrigger(
+            genericVariables: [[key: 'ref', value: '$.ref']],
+            tokenCredentialId: 'liquorix-package-webhook',
+            regexpFilterText: '$ref',
+            regexpFilterExpression: '^refs/tags/\\d+\\.\\d+-\\d+$',
+            causeString: 'Tag $ref pushed'
+        )
     }
 
     environment {
@@ -28,69 +50,130 @@ pipeline {
     }
 
     stages {
-        stage('Checkout') {
+        stage('Prepare') {
+            // A few seconds of work, not worth launching an EC2 host for
+            agent { label 'liquorix' }
             steps {
-                git 'https://github.com/damentz/linux-lqx'
                 script {
-                    lqxCommit = sh(returnStdout: true, script: 'git rev-parse HEAD').trim()
-                    pkgCommit = lqx.clonePackage()
-                    echo "linux-lqx ${lqxCommit}, liquorix-package ${pkgCommit}"
-                    def pkgver = sh(returnStdout: true, script: "grep -Po '^pkgver=\\K.*' PKGBUILD").trim()
-                    def pkgrel = sh(returnStdout: true, script: "grep -Po '^pkgrel=\\K.*' PKGBUILD").trim()
-                    currentBuild.displayName = "#${env.BUILD_NUMBER} - v${pkgver}-${pkgrel}"
-                    lqx.saveState(lqx: lqxCommit, pkg: pkgCommit, version: "${pkgver}-${pkgrel}")
+                    // The first run after the job script changes has the parameters of the old script
+                    pkgrel = (params.PKGREL ?: '1').trim()
+                    if (!(pkgrel ==~ /[1-9][0-9]*/)) {
+                        error "PKGREL must be a positive integer, not '${pkgrel}'"
+                    }
+                    commit = lqx.prepare('archlinux', (params.BRANCH ?: '').trim())
+
+                    // The PKGBUILD builds the liquorix-package tag archive of the release
+                    def tag = lqx.envVar('archlinux', 'version_package')
+                    def found = sh(returnStatus: true, script: "git ls-remote --exit-code --tags '${lqx.REPO_URL}' 'refs/tags/${tag}' > /dev/null")
+                    if (found != 0) {
+                        error "Tag ${tag} is not on GitHub, the PKGBUILD downloads it"
+                    }
+
+                    version = "${lqx.envVar('archlinux', 'version_arch')}-${pkgrel}"
+                    currentBuild.displayName = "#${env.BUILD_NUMBER} - v${version}"
+                    echo "Commit ${commit}, ${version} from tag ${tag}"
+                    lqx.saveState(commit: commit, pkgrel: pkgrel, version: version)
                 }
+            }
+            post {
+                // Later stages only need the commit and the version
+                always { deleteDir() }
             }
         }
 
         stage('Build Package') {
+            agent {
+                node {
+                    label 'ec2-build'
+                    // A spot host reclaimed mid-stage gets the stage redone on a fresh one
+                    retries 3
+                }
+            }
             steps {
                 script {
-                    // "Restart from Stage" lands on a fresh node without Checkout's clones or variables,
-                    // so check out the same commits again
-                    if (!pkgCommit) {
-                        def state = lqx.loadState()
-                        lqxCommit = state.lqx
-                        pkgCommit = state.pkg
-                        currentBuild.displayName = "#${env.BUILD_NUMBER} - v${state.version}"
-                        sh """
-                            git init -q .
-                            git fetch -q --depth=1 https://github.com/damentz/linux-lqx '${lqxCommit}'
-                            git checkout -q -f FETCH_HEAD
-                        """
-                        lqx.checkoutPackage(pkgCommit)
+                    if (!commit) {
+                        restore()
                     }
+                    lqx.checkoutPackage(commit)
                 }
                 sh 'gpg --locate-keys torvalds@kernel.org gregkh@kernel.org'
                 script { lqx.importKey() }
 
-                sh '''
+                // PKGREL reaches scripts/archlinux/container_build-binary.sh through the environment.  Set here
+                // from the state, the parameter of the same name may be missing or untrimmed.
+                sh """
+                    export PKGREL='${pkgrel}'
                     make -C liquorix-package bootstrap-arch build-binary-arch
-                    tar -tf "$ARTIFACT_DIR/liquorix.tar" | grep -q '\\.sig$' || { echo 'Packages are unsigned, refusing to publish'; exit 1; }
-                '''
+                    tar -tf "\$ARTIFACT_DIR/liquorix.tar" | grep -q '\\.sig\$' || { echo 'Packages are unsigned, refusing to publish'; exit 1; }
+                    cat "\$ARTIFACT_DIR/aur/.SRCINFO"
+                    built=\$(grep -Po '^\\tpkgver = \\K.*' "\$ARTIFACT_DIR/aur/.SRCINFO")-\$(grep -Po '^\\tpkgrel = \\K.*' "\$ARTIFACT_DIR/aur/.SRCINFO")
+                    [ "\$built" = '${version}' ] || { echo "Built \$built, expected ${version}"; exit 1; }
+                """
 
-                stash name: 'artifact', includes: "$ARTIFACT_DIR/**/*"
+                stash name: 'artifact', includes: "$ARTIFACT_DIR/liquorix.tar"
+                stash name: 'aur', includes: "$ARTIFACT_DIR/aur/*", useDefaultExcludes: false
             }
         }
 
         stage('Publish Repository') {
+            // The repository lives on liquorix.net, so update it in place
+            agent { label 'liquorix' }
             when {
+                beforeAgent true
                 expression { !params.SKIP_PUBLISH }
             }
             steps {
-                withCredentials([sshUserPrivateKey(
-                    credentialsId: 'LiquorixSSHPrivate',
-                    keyFileVariable: 'SSH_KEY',
-                    usernameVariable: 'SSH_USER'
-                )]) {
-                    unstash name: 'artifact'
+                script {
+                    if (!commit) {
+                        restore()
+                    }
+                }
+                unstash 'artifact'
+                // Unpacked into a directory inside the repository, so every mv is a rename on one filesystem.  The
+                // packages go in first and the database last, so pacman never sees a database that lists a package
+                // that isn't there yet.  Packages already there at the same version are replaced, so a rerun is
+                // harmless.  repo-prune.py skips the directory if a killed run leaves it behind.
+                sh '''
+                    mkdir -p "$LIQUORIX_REPO"
+                    incoming=$(mktemp -d "$LIQUORIX_REPO/.incoming.XXXXXX")
+                    trap 'rm -rf "$incoming"' EXIT
+                    tar -xf "$ARTIFACT_DIR/liquorix.tar" -C "$incoming"
+                    find "$incoming" -maxdepth 1 -type f -name '*.pkg.tar*' -exec mv -fv -t "$LIQUORIX_REPO" {} +
+                    find "$incoming" -maxdepth 1 -type f -exec mv -fv -t "$LIQUORIX_REPO" {} +
+                    find "$incoming" -mindepth 1 -maxdepth 1 -exec mv -fv -t "$LIQUORIX_REPO" {} +
+                    ls -l "$LIQUORIX_REPO"/liquorix.db*
+                '''
+            }
+            post {
+                // Don't leave packages sitting on the web server
+                always { deleteDir() }
+            }
+        }
 
+        stage('Push AUR') {
+            // Only once the packages are published, so the AUR never gets a PKGBUILD that didn't build
+            agent { label 'liquorix' }
+            when {
+                beforeAgent true
+                expression { !params.SKIP_PUBLISH && params.PUSH_AUR }
+            }
+            steps {
+                script {
+                    if (!commit) {
+                        restore()
+                    }
+                    lqx.checkoutPackage(commit)
+                }
+                unstash 'aur'
+                withCredentials([sshUserPrivateKey(credentialsId: 'linux-lqx-push', keyFileVariable: 'SSH_KEY')]) {
                     sh '''
-                        SSH_ARGS=( -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o 'ConnectionAttempts=10' )
-                        scp ${SSH_ARGS[@]} "$ARTIFACT_DIR/liquorix.tar" $SSH_USER@origin.liquorix.net:~/
-                        ssh ${SSH_ARGS[@]} $SSH_USER@origin.liquorix.net "mkdir -vp $LIQUORIX_REPO && cd $LIQUORIX_REPO && tar -xvf ~/liquorix.tar"
+                        export GIT_SSH_COMMAND="ssh -i '$SSH_KEY' -o IdentitiesOnly=yes -o UserKnownHostsFile='$PWD/liquorix-package/scripts/archlinux/known_hosts' -o StrictHostKeyChecking=yes"
+                        liquorix-package/scripts/archlinux/push-aur.sh "$ARTIFACT_DIR/aur"
                     '''
                 }
+            }
+            post {
+                always { deleteDir() }
             }
         }
     }

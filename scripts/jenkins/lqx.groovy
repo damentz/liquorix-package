@@ -63,7 +63,8 @@ def prepare(String distro, String branch = '') {
     if (tag && tag != version) {
         error "Tag ${tag} doesn't match changelog version ${version}"
     }
-    currentBuild.displayName = "#${env.BUILD_NUMBER} - v${version}.${params.BUILD}"
+    // Jobs without a BUILD parameter (Arch) set their own name afterwards
+    currentBuild.displayName = "#${env.BUILD_NUMBER} - v${version}${params.BUILD ? ".${params.BUILD}" : ''}"
     return commit
 }
 
