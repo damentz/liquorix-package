@@ -20,7 +20,26 @@ sudo mkdir -vp "$dir_build"
 sudo chown -R "$build_user":"$build_user" "$dir_build"
 cd "$dir_build" || exit
 
-unzip -j "$dir_base/$package_source"
+# The PKGBUILD downloads these too.  Fetched here under the names makepkg gives them, it finds them and doesn't
+# download them again, and their checksums go into the PKGBUILD.  makepkg then checks the kernel's signature.
+declare kernel_tarball="linux-$version_kernel.tar.xz"
+declare lqx_tarball="$version_package.tar.gz"
+log_info "Downloading $kernel_tarball and $lqx_tarball"
+# shellcheck disable=SC2154  # assigned in env.sh via eval
+curl -fL --retry 3 -o "$kernel_tarball" \
+    "https://cdn.kernel.org/pub/linux/kernel/v$version_major.x/$kernel_tarball"
+curl -fL --retry 3 -o "$lqx_tarball" \
+    "https://github.com/damentz/liquorix-package/archive/$lqx_tarball" || {
+    log_error "No $lqx_tarball from GitHub, tag $version_package is not on GitHub"
+    exit 1
+}
+
+cp -v "$dir_pkg/$package_name.install" .
+"$dir_scripts/render-pkgbuild.sh" --pkgrel "${PKGREL:-1}" \
+    --sha512-kernel "$(sha512sum "$kernel_tarball" | cut -d' ' -f1)" \
+    --sha512-lqx "$(sha512sum "$lqx_tarball" | cut -d' ' -f1)" > PKGBUILD
+makepkg --printsrcinfo > .SRCINFO
+log_info "Rendered $package_name $(grep -Po '^\tpkgver = \K.*' .SRCINFO)-$(grep -Po '^\tpkgrel = \K.*' .SRCINFO)"
 
 # A custom build merges zen-kernel branches into the release and renames the package
 if [[ -n "${FEATURE_BRANCHES:-}" ]]; then
@@ -45,6 +64,10 @@ if [[ -z "${FEATURE_BRANCHES:-}" ]]; then
     log_info "Creating AUR repository"
     repo-add "$repo_file" ./*.pkg.tar.zst
     tar --remove-files -cf "$repo_name.tar" -- *.pkg.tar* *.db* *.files*
+
+    # What push-aur.sh commits to the AUR once the repository is published
+    mkdir -p aur
+    cp -v "$dir_build/PKGBUILD" "$dir_build/.SRCINFO" "$dir_build/$package_name.install" aur/
 fi
 
 ls -ltrh

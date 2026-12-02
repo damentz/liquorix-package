@@ -2,13 +2,8 @@
 
 set -euo pipefail
 
-# shellcheck source=env.sh
-source "$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )/env.sh"
+# shellcheck source=../lib.sh
+source "$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )/../lib.sh"
 
-# Always make sure we have the latest version.  Actual file size is 
-if [[ -f "$dir_base/$package_source" ]]; then
-    rm -fv "$dir_base/$package_source"
-fi
-
-curl -fL --retry 3 -o "$dir_base/$package_source" \
-    "https://github.com/damentz/linux-lqx/archive/refs/heads/master.zip"
+# The build container renders the PKGBUILD and downloads its sources itself
+log_info "Arch Linux: nothing to download before the build"

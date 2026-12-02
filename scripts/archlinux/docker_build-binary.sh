@@ -21,6 +21,7 @@ docker run --net='host' \
     --ulimit nofile=524288:524288 \
     -e FEATURE_BRANCHES \
     -e BUILD_NUMBER \
+    -e PKGREL \
     $(gpg_docker_flags /home/builder) \
     -v "$dir_base":/liquorix-package \
     -t "liquorix_$arch/$distro/$release" \
