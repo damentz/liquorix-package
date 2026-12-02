@@ -135,7 +135,9 @@ The `linux-lqx` PKGBUILD lives here, in `scripts/archlinux/pkg/`.  The [AUR pack
 
 Pushing a release tag starts the `BuildArchlinux` Jenkins job, like the Debian, Ubuntu and Fedora jobs.  It renders the PKGBUILD for the tag (`scripts/archlinux/render-pkgbuild.sh`), builds and signs the packages, publishes them to `https://liquorix.net/archlinux/`, and only then commits the PKGBUILD, `.SRCINFO` and `linux-lqx.install` to the AUR (`scripts/archlinux/push-aur.sh`).  The commit's subject is the version, e.g. `7.3.7.lqx1-1`.
 
-- **Arch-only rebuild:** run `BuildArchlinux` by hand with `PKGREL` raised (`2`, `3`, ...).  It builds the newest release on the default branch, or `BRANCH`.  The AUR never goes back to a lower version.
+- **Arch-only rebuild:** run `BuildArchlinux` by hand.  It builds the newest release on the default branch, or `BRANCH`.
+- **Package release:** a version is published once.  The job reads what the AUR and the repository have (`scripts/archlinux/pkgver.sh`): a new pkgver gets package release 1, and a pkgver that is already out, such as a rebuild or a release that only changes the packaging, gets the next one.  `PKGREL` asks for a higher one.  A pkgver older than the published one is refused before anything is built, a package never goes back.
+- **Same release:** the build checks that the tag archive is the release of the tree it builds (`scripts/archlinux/check-tag-archive.sh`), so a branch in the middle of a release, or a moved tag, doesn't build.
 - **Build without publishing:** `SKIP_PUBLISH=true`.  `PUSH_AUR=false` publishes the repository but leaves the AUR alone.
 - **Porting a change from Arch's [`linux` PKGBUILD](https://gitlab.archlinux.org/archlinux/packaging/packages/linux):** edit `scripts/archlinux/pkg/PKGBUILD.in`, keeping the `@...@` placeholders.  `scripts/tests/test-arch-render.sh` compares the rendering with the 7.3.7.lqx1-1 release in `scripts/tests/fixtures/arch-7.3-9/PKGBUILD`, so make the same change there and run `make test`.  The change reaches the AUR with the next release, or with an Arch-only rebuild.  To add a placeholder, fill it in in `render-pkgbuild.sh`.
 

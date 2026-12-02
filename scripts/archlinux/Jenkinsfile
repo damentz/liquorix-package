@@ -26,7 +26,7 @@ pipeline {
     }
 
     parameters {
-        string(name: 'PKGREL', defaultValue: '1', description: 'Package release; raise it to rebuild a liquorix-package release for Arch only')
+        string(name: 'PKGREL', defaultValue: '', description: 'Package release (empty: 1 for a new pkgver, one more than the published release for a pkgver that is already out)')
         string(name: 'BRANCH', defaultValue: '', description: 'Branch to build on manual runs (empty: default branch)')
         booleanParam(name: 'SKIP_PUBLISH', defaultValue: false, description: 'Build only, publish nothing (for testing)')
         booleanParam(name: 'PUSH_AUR', defaultValue: true, description: 'After publishing, commit the PKGBUILD to the AUR')
@@ -56,9 +56,9 @@ pipeline {
             steps {
                 script {
                     // The first run after the job script changes has the parameters of the old script
-                    pkgrel = (params.PKGREL ?: '1').trim()
-                    if (!(pkgrel ==~ /[1-9][0-9]*/)) {
-                        error "PKGREL must be a positive integer, not '${pkgrel}'"
+                    def asked = (params.PKGREL ?: '').trim()
+                    if (asked && !(asked ==~ /[1-9][0-9]*/)) {
+                        error "PKGREL must be a positive integer, not '${asked}'"
                     }
                     commit = lqx.prepare('archlinux', (params.BRANCH ?: '').trim())
 
@@ -69,7 +69,16 @@ pipeline {
                         error "Tag ${tag} is not on GitHub, the PKGBUILD downloads it"
                     }
 
-                    version = "${lqx.envVar('archlinux', 'version_arch')}-${pkgrel}"
+                    // A version is published once.  A pkgver that is already on the AUR or in the repository
+                    // gets the next package release, and one older than what is published stops here, before
+                    // anything is built.
+                    def pkgver = lqx.envVar('archlinux', 'version_arch')
+                    pkgrel = sh(returnStdout: true, script: """
+                        liquorix-package/scripts/archlinux/pkgver.sh published > published
+                        cat published >&2
+                        liquorix-package/scripts/archlinux/pkgver.sh next-pkgrel '${pkgver}' ${asked} < published
+                    """).trim()
+                    version = "${pkgver}-${pkgrel}"
                     currentBuild.displayName = "#${env.BUILD_NUMBER} - v${version}"
                     echo "Commit ${commit}, ${version} from tag ${tag}"
                     lqx.saveState(commit: commit, pkgrel: pkgrel, version: version)
@@ -127,8 +136,17 @@ pipeline {
                     if (!commit) {
                         restore()
                     }
+                    lqx.checkoutPackage(commit)
                 }
                 unstash 'artifact'
+                // A restart of an old run must not put an older package back over a newer one
+                withEnv(["PKG_VERSION=${version}"]) {
+                    sh '''
+                        [ -e "$LIQUORIX_REPO/liquorix.db" ] || exit 0
+                        liquorix-package/scripts/archlinux/pkgver.sh repo-db "$LIQUORIX_REPO/liquorix.db" > in-repository
+                        liquorix-package/scripts/archlinux/pkgver.sh not-older "$PKG_VERSION" < in-repository
+                    '''
+                }
                 // Unpacked into a directory inside the repository, so every mv is a rename on one filesystem.  The
                 // packages go in first and the database last, so pacman never sees a database that lists a package
                 // that isn't there yet.  Packages already there at the same version are replaced, so a rerun is

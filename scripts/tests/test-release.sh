@@ -185,6 +185,10 @@ refuses "other series" v1.3.0-lqx1
 expect "other series: explains" "yes" "$(grep -q 'new series is out of scope' "$tmp/out" && echo yes || echo no)"
 refuses "missing zen tag" v1.2.5-lqx1
 refuses "bad tag format" v1.2.3-zen1
+# Numbers that would end up in every package version must be plain
+for odd in v1.2.03-lqx1 v1.2.3-lqx01 v1.2.3-lqx0 v01.2.3-lqx1 v1.02.3-lqx1 v1.2-lqx1 v1.2.3.4-lqx1 v1.2.3-lqx1-rc1 V1.2.3-lqx1 1.2.3-lqx1; do
+    refuses "odd tag $odd" "$odd"
+done
 
 git -C "$tmp/b/origin.git" tag 1.2-2 1.2/master
 refuses "release tag on origin" v1.2.3-lqx1

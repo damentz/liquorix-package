@@ -148,4 +148,6 @@ test: ## Run script tests
 	$(SCRIPTS)/tests/test-verify-kernel-source.sh
 	$(SCRIPTS)/tests/test-release.sh
 	$(SCRIPTS)/tests/test-arch-render.sh
+	$(SCRIPTS)/tests/test-arch-pkgver.sh
+	$(SCRIPTS)/tests/test-check-tag-archive.sh
 	$(SCRIPTS)/tests/test-push-aur.sh

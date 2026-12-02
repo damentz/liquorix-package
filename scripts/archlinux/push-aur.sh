@@ -61,7 +61,7 @@ log_info "Cloning $aur"
 git clone -q --branch master "$aur" "$tmp/repo"
 cd "$tmp/repo"
 
-declare published
+declare published order
 published=$(git show HEAD:.SRCINFO 2> /dev/null | srcinfo_version) || published=''
 
 cp "${files[@]/#/$src/}" .
@@ -71,13 +71,19 @@ git add -A
 if [[ -z "$(git status --porcelain)" ]]; then
     log_info "$version is already on the AUR"
 else
-    if [[ -n "$published" && "$version" != "$published" &&
-          "$(printf '%s\n' "$version" "$published" | sort -V | head -n1)" == "$version" ]]; then
-        log_error "The AUR has $published, refusing to go back to $version"
-        exit 1
-    fi
-    if [[ "$version" == "$published" ]]; then
-        log_warn "The AUR has $version already, committing the changed files without a new version"
+    if [[ -n "$published" ]]; then
+        # Compared as numbers, the way pacman does
+        order=$("$dir_scripts/pkgver.sh" cmp "$version" "$published") || exit 1
+        if [[ "$order" == -1 ]]; then
+            log_error "The AUR has $published, refusing to go back to $version"
+            exit 1
+        fi
+        if [[ "$order" == 0 ]]; then
+            log_error "The AUR has $version already, with other content.  A version is published once:" \
+                "build again with a higher package release."
+            git diff --cached --stat >&2
+            exit 1
+        fi
     fi
     GIT_AUTHOR_NAME="${package_maintainer% <*}" GIT_AUTHOR_EMAIL=$(grep -Po '<\K[^>]+' <<< "$package_maintainer") \
     GIT_COMMITTER_NAME="${package_maintainer% <*}" GIT_COMMITTER_EMAIL=$(grep -Po '<\K[^>]+' <<< "$package_maintainer") \

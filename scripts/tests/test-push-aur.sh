@@ -80,9 +80,29 @@ expect "a release after a hand push succeeds" "0" "$(push "$tmp/next")"
 expect "it goes on top of the hand push" "$byhand" "$(git -C "$tmp/aur.git" rev-parse master^)"
 expect "its subject is the version" "7.3.8.lqx1-1" "$(subject aur)"
 
+# The same version built from something else: a version is published once
+head=$(head_of aur)
+input "$tmp/changed" 7.3.8.lqx1 1
+echo '# another build' >> "$tmp/changed/PKGBUILD"
+expect "the published version with other content fails" "1" "$(push "$tmp/changed")"
+expect "the error asks for a higher package release" "1" "$(grep -c 'build again with a higher package release' "$tmp/log")"
+expect "it leaves the AUR alone" "$head" "$(head_of aur)"
+
+# Compared as numbers: 10 comes after 9
+input "$tmp/ten" 7.3.10.lqx1 1
+expect "sublevel 10 after 8 is pushed" "0" "$(push "$tmp/ten")"
+input "$tmp/nine" 7.3.9.lqx9 9
+expect "sublevel 9 after 10 fails" "1" "$(push "$tmp/nine")"
+input "$tmp/lqx10" 7.3.10.lqx10 1
+expect "lqx10 after lqx1 is pushed" "0" "$(push "$tmp/lqx10")"
+input "$tmp/lqx9" 7.3.10.lqx9 1
+expect "lqx9 after lqx10 fails" "1" "$(push "$tmp/lqx9")"
+input "$tmp/odd" 7.3.011.lqx1 1
+expect "a version with a leading zero fails" "1" "$(push "$tmp/odd")"
+
 # A rebuild of the same release with a new pkgrel
-input "$tmp/rebuild" 7.3.8.lqx1 2
+input "$tmp/rebuild" 7.3.10.lqx10 2
 expect "a new pkgrel is pushed" "0" "$(push "$tmp/rebuild")"
-expect "its subject is the new pkgrel" "7.3.8.lqx1-2" "$(subject aur)"
+expect "its subject is the new pkgrel" "7.3.10.lqx10-2" "$(subject aur)"
 
 exit "$fail"

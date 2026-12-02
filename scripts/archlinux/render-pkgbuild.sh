@@ -32,12 +32,17 @@ while [[ $# -gt 0 ]]; do
     shift 2
 done
 
-[[ "$pkgrel" =~ ^[1-9][0-9]*$ ]] || die "--pkgrel must be a positive integer, got '$pkgrel'"
+[[ "$pkgrel" =~ ^[1-9][0-9]{0,8}$ ]] || die "--pkgrel must be a positive integer, got '$pkgrel'"
 [[ "$sha512_kernel" =~ ^[0-9a-f]{128}$ ]] || die "--sha512-kernel must be 128 hex digits, got '$sha512_kernel'"
 [[ "$sha512_lqx" =~ ^[0-9a-f]{128}$ ]] || die "--sha512-lqx must be 128 hex digits, got '$sha512_lqx'"
 
 declare version_kernel version_major version_pkgrev version_upstream version_lqx
 eval "$("$version" "${version_args[@]}" env)"
+
+# The same form scripts/archlinux/pkgver.sh compares: plain numbers, no leading zeros, lqx from 1 up
+declare num='(0|[1-9][0-9]{0,8})'
+[[ "$version_upstream.lqx$version_lqx" =~ ^$num\.$num\.$num\.lqx[1-9][0-9]{0,8}$ && "$version_pkgrev" =~ ^[1-9][0-9]{0,8}$ ]] ||
+    die "the release $version_upstream.lqx$version_lqx, package revision $version_pkgrev, is not a version pacman orders as numbers"
 
 declare rendered
 rendered=$(sed \

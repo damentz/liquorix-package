@@ -66,7 +66,8 @@ zk()      { git -C "$zen_dir" "$@"; }
 version() { "$dir_script/version" -C "$tree" "$@"; }
 
 # 1. Parse the zen tag.
-[[ "$zen_tag" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)-lqx([0-9]+)$ ]] \
+# Plain numbers only: a leading zero would end up in every package version, and lqx starts at 1
+[[ "$zen_tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-lqx([1-9][0-9]*)$ ]] \
     || die "'$zen_tag' is not a Liquorix tag like v7.3.8-lqx1"
 new_kernel="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
 new_sub="${BASH_REMATCH[3]}"

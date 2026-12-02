@@ -34,6 +34,9 @@ curl -fL --retry 3 -o "$lqx_tarball" \
     exit 1
 }
 
+# The version comes from this tree, the patch and config from the archive: they must be the same release
+"$dir_scripts/check-tag-archive.sh" "$lqx_tarball"
+
 cp -v "$dir_pkg/$package_name.install" .
 "$dir_scripts/render-pkgbuild.sh" --pkgrel "${PKGREL:-1}" \
     --sha512-kernel "$(sha512sum "$kernel_tarball" | cut -d' ' -f1)" \
