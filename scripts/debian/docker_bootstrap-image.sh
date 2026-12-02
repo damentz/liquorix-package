@@ -21,7 +21,7 @@ if [[ "$(docker image ls --format table)" == *"$release_string"* ]]; then
     container_id=$(
         docker run --net='host' -d "$release_string" bash -c \
         'apt-get update && \
-         apt-get dist-upgrade && \
+         apt-get dist-upgrade -y && \
          apt-get clean && \
          rm -rf /var/lib/apt/lists'
     )
