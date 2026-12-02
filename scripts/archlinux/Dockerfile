@@ -33,7 +33,6 @@ RUN printf 'Server = %s/$repo/os/$arch\n' \
         rust-src \
         schedtool \
         sudo \
-        unzip \
         wget \
         zstd \
         --noconfirm \
