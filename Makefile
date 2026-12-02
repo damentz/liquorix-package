@@ -139,3 +139,4 @@ test: ## Run script tests
 	$(SCRIPTS)/tests/test-push-jobs.sh
 	$(SCRIPTS)/tests/test-merge-branches.sh
 	$(SCRIPTS)/tests/test-bootstrap-image.sh
+	$(SCRIPTS)/tests/test-verify-kernel-source.sh
