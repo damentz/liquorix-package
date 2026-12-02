@@ -7,7 +7,11 @@ ARG BASE_IMAGE=$ARCH/$DISTRO:base-devel
 
 FROM $BASE_IMAGE
 
-RUN echo 'Server = https://mirror.quantum5.ca/archlinux/$repo/os/$arch' \
+# pacman tries the servers in order, so one mirror being down does not fail the build
+RUN printf 'Server = %s/$repo/os/$arch\n' \
+        https://mirror.quantum5.ca/archlinux \
+        https://geo.mirror.pkgbuild.com \
+        https://mirrors.edge.kernel.org/archlinux \
       > /etc/pacman.d/mirrorlist &&\
     pacman -Syyu \
         base-devel \
