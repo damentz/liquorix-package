@@ -6,7 +6,8 @@ fail=0
 expect() { if [[ "$2" == "$3" ]]; then echo "ok   $1"; else echo "FAIL $1: want '$2', got '$3'" >&2; fail=1; fi; }
 
 render=$PWD/scripts/archlinux/render-pkgbuild.sh
-# linux-lqx 0545bcc (7.3.7.lqx1-1) was written by hand from liquorix-package tag 7.3-9
+# linux-lqx 0545bcc (7.3.7.lqx1-1), written by hand from liquorix-package tag 7.3-9, with the changes the template
+# has had since
 fixture=$PWD/scripts/tests/fixtures/arch-7.3-9
 sha_kernel=14b99ea7cc2adc0798a183ac5f3e184587f2496c3b2d1d53b625574389891c69e8be375b5d03875fe859b09ac9314aa15da604087274ba815671135bd6a0e590
 sha_lqx=e2bf2328dcddc52b7d0695cbe117cd6872d129b04084996a7158e6f6580932da7fe262db37d1368d3c51bdabf3299760c7f5c01c7126492058ce92f8e621b3e3
@@ -22,11 +23,11 @@ cp "$tmp/out" "$tmp/PKGBUILD"
 expect "the first line says where the PKGBUILD comes from" \
     "# Generated from https://github.com/damentz/liquorix-package scripts/archlinux/pkg/PKGBUILD.in — do not edit here" \
     "$(head -n1 "$tmp/PKGBUILD")"
-# The template drops the unused _lucjanpath lines, otherwise the release is reproduced byte for byte
+# The template drops the unused _lucjanpath lines, otherwise the fixture is reproduced byte for byte
 if diff -u <(grep -v '^#\?_lucjanpath=' "$fixture/PKGBUILD") <(tail -n +2 "$tmp/PKGBUILD") > "$tmp/diff"; then
-    expect "the rest is the released PKGBUILD" "" ""
+    expect "the rest is the fixture's PKGBUILD" "" ""
 else
-    expect "the rest is the released PKGBUILD" "" "$(cat "$tmp/diff")"
+    expect "the rest is the fixture's PKGBUILD" "" "$(cat "$tmp/diff")"
 fi
 
 expect "pkgrel comes from the argument" "pkgrel=3" \

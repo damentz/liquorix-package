@@ -45,7 +45,10 @@ _package() {
   install=linux-lqx.install
 }
 _package-headers() {
-  depends=('linux-lqx' 'pahole')
+  depends=(
+    'linux-lqx'
+    pahole
+  )
 }
 EOF
 
@@ -70,7 +73,7 @@ expect "the branch change is in the patch" "clean" "$(prepared a)"
 expect "the newer main commit is in the patch" "2" "$(prepared m)"
 expect "the stable release on main is in the patch" "SUBLEVEL = 4 EXTRAVERSION = -zen" "$(prepared Makefile | paste -sd' ')"
 expect "the package is renamed" "linux-lqx-test" "$(grep -Po '^pkgbase=\K.*' "$tmp/build/PKGBUILD")"
-expect "the headers depend on the renamed kernel" "  depends=('linux-lqx-test' 'pahole')" "$(grep 'depends=' "$tmp/build/PKGBUILD")"
+expect "the headers depend on the renamed kernel" "    'linux-lqx-test'" "$(grep "^    'linux-lqx" "$tmp/build/PKGBUILD")"
 expect "the install script keeps its name" "  install=linux-lqx.install" "$(grep 'install=' "$tmp/build/PKGBUILD")"
 expect "pkgrel is the build number" "7" "$(grep -Po '^pkgrel=\K.*' "$tmp/build/PKGBUILD")"
 
