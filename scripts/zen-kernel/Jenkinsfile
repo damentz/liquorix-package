@@ -1,0 +1,90 @@
+pipeline {
+    agent {
+        node {
+            label 'ec2-build'
+            // If the spot host is reclaimed mid-run, redo the run on a fresh one.  A run that already pushed its
+            // tag then stops at "nothing new on main"; finish it with TAG.
+            retries 3
+        }
+    }
+
+    options {
+        disableConcurrentBuilds()
+        timestamps()
+    }
+
+    parameters {
+        string(name: 'BRANCH', defaultValue: '', description: 'zen-kernel branch to release, e.g. 7.3/main (empty: the newest X.Y/main)')
+        string(name: 'TAG', defaultValue: '', description: 'Cut nothing, only upload the assets of this existing tag, e.g. v7.3.7-lqx1')
+        // On by default: a new job's first run takes the defaults before Jenkins knows the parameters
+        booleanParam(name: 'DRY_RUN', defaultValue: true, description: 'Cut, sign and write everything, but push and upload nothing (untick to release)')
+        string(name: 'PACKAGE_BRANCH', defaultValue: '', description: 'liquorix-package branch to take the scripts from (empty: the default branch)')
+    }
+
+    environment {
+        // The tag and its Cut commit are signed with the Liquorix key, so they carry its owner
+        GIT_AUTHOR_NAME = 'Steven Barrett'
+        GIT_AUTHOR_EMAIL = 'steven@liquorix.net'
+        GIT_COMMITTER_NAME = 'Steven Barrett'
+        GIT_COMMITTER_EMAIL = 'steven@liquorix.net'
+    }
+
+    stages {
+        stage('Release') {
+            steps {
+                script {
+                    lqx.clonePackage(params.PACKAGE_BRANCH.trim())
+                    lqx.importKey()
+                    def branch = params.BRANCH.trim()
+                    def tag = params.TAG.trim()
+                    if (tag) {
+                        if (!(tag ==~ /^v\d+\.\d+\.\d+-lqx\d+$/)) {
+                            error "TAG '${tag}' is not a vX.Y.Z-lqxN tag"
+                        }
+                        branch = tag.replaceFirst(/^v(\d+\.\d+)\..*$/, '$1') + '/main'
+                    }
+                    withEnv(["ZK_BRANCH=${branch}", "ZK_N=${dryRun() ? '-n' : ''}"]) {
+                        sh '''
+                            command -v gh > /dev/null || sudo apt-get install -y -q gh
+                            liquorix-package/scripts/zk-clone.sh zen-kernel "$ZK_BRANCH"
+                        '''
+                        if (!tag) {
+                            pushAs { sh 'cd zen-kernel && ../liquorix-package/scripts/zk-cut-release.sh $ZK_N "$ZK_BRANCH"' }
+                            tag = sh(returnStdout: true, script: 'git -C zen-kernel describe --exact-match --tags HEAD').trim()
+                        }
+                        currentBuild.displayName = "#${env.BUILD_NUMBER} - ${tag}${dryRun() ? ' (dry run)' : ''}"
+                        pushAs { sh "cd zen-kernel && ../liquorix-package/scripts/zk-update-assets.sh \$ZK_N '${tag}'" }
+                    }
+                    // zk-update-assets.sh writes them beside the clone
+                    archiveArtifacts artifacts: 'v*.patch.xz*'
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            script { lqx.email() }
+        }
+    }
+}
+
+// Run the body with git and gh able to write to zen-kernel on GitHub.  A dry run writes nothing there, so it
+// needs no token.
+def pushAs(Closure body) {
+    if (dryRun()) {
+        body()
+        return
+    }
+    withCredentials([string(credentialsId: 'zen-kernel-github', variable: 'GH_TOKEN')]) {
+        withEnv(['GIT_CONFIG_COUNT=1', 'GIT_CONFIG_KEY_0=credential.helper',
+                 'GIT_CONFIG_VALUE_0=!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f']) {
+            body()
+        }
+    }
+}
+
+// Also on the first run of the job, before Jenkins has the parameter
+boolean dryRun() {
+    return params.DRY_RUN != false
+}

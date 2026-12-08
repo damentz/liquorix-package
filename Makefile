@@ -151,3 +151,4 @@ test: ## Run script tests
 	$(SCRIPTS)/tests/test-arch-pkgver.sh
 	$(SCRIPTS)/tests/test-check-tag-archive.sh
 	$(SCRIPTS)/tests/test-push-aur.sh
+	$(SCRIPTS)/tests/test-zk-release.sh

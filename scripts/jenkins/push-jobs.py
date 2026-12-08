@@ -28,6 +28,7 @@ JOBS = {
     "BuildArchlinux": "scripts/archlinux/Jenkinsfile",
     "BuildArchlinuxCustom": "scripts/archlinux-custom/Jenkinsfile",
     "PruneRepositories": "scripts/prune/Jenkinsfile",
+    "CutZenRelease": "scripts/zen-kernel/Jenkinsfile",
 }
 # What a job that Jenkins doesn't have yet is created from
 NEW_JOB = "<flow-definition>\n  <definition ></definition>\n</flow-definition>\n"

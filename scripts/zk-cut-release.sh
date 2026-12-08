@@ -1,35 +1,81 @@
 #!/bin/bash
 
+# Cut the next Liquorix release of a zen-kernel series, in a zen-kernel checkout whose origin is zen-kernel on GitHub.
+# A stable release that is new on the series' main branch is cut as lqx1 on top of main.  Otherwise the newest lqx tag
+# of that stable release is merged with main and cut as the next lqx number.  The Cut commit sets EXTRAVERSION, and
+# only the signed tag vX.Y.Z-lqxN is pushed, never a branch.  HEAD is left detached at the tag.
+#
+#     zk-cut-release.sh [-n] [X.Y/main]     (default: the newest X.Y/main on origin; -n: don't push the tag)
+
 set -euo pipefail
 
 # shellcheck source=lib.sh
 source "$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )/lib.sh"
 
-declare ev=${1:-lqx1}
-if [[ ! -f "Makefile" ]]; then
-    log_error "Makefile for Linux not in current directory!"
+declare -i dry_run=0
+if [[ "${1:-}" == "-n" ]]; then
+    dry_run=1
+    shift
+fi
+
+if [[ ! -f "Makefile" ]] || ! git rev-parse --git-dir > /dev/null 2>&1; then
+    log_error "Not in a Linux git checkout!"
+    exit 1
+fi
+if ! git diff --quiet HEAD --; then
+    log_error "The checkout has uncommitted changes"
     exit 1
 fi
 
-sed -r -i "s/^EXTRAVERSION = .*/EXTRAVERSION = -${ev}/" Makefile
+declare main series
+main=$(zk_main_branch "${1:-}")
+series=${main%/main}
 
-declare -i kv
-kv=$(grep -E '^VERSION = ' Makefile | sed -r 's/^VERSION = //')
-declare -i kpl
-kpl=$(grep -E '^PATCHLEVEL = ' Makefile | sed -r 's/^PATCHLEVEL = //')
-declare -i ksl
-ksl=$(grep -E '^SUBLEVEL = ' Makefile | sed -r 's/^SUBLEVEL = //')
+log_info "Fetching $main and the v$series.* tags from origin"
+git fetch -q --no-tags origin "+refs/heads/$main:refs/remotes/origin/$main" "refs/tags/v$series.*:refs/tags/v$series.*"
 
-tag="v$kv.$kpl.$ksl-$ev"
-
-git_message="Cut $tag"
-if [[ "$tag" =~ zen ]]; then
-    git_message="Linux ZEN kernel $tag"
+# The stable release on main, from its Makefile
+declare version
+version=$(git show "origin/$main:Makefile" | awk -F' = ' '
+    $1 == "VERSION" { v = $2 } $1 == "PATCHLEVEL" { p = $2 } $1 == "SUBLEVEL" { s = $2 }
+    END { print v "." p "." s }')
+if [[ "$version" != "$series".* ]]; then
+    log_error "The Makefile on $main is for $version, not $series"
+    exit 1
 fi
 
-git add Makefile
-git commit -m "$git_message"
-git tag -s "$tag" -m "$git_message"
-git push origin "$tag"
+declare last
+last=$(git tag -l "v$version-lqx*" | grep -P "^v\Q$version\E-lqx\d+$" | sort -V | tail -n1) || true
 
-echo -e "\n"
+declare -i number=1
+if [[ -z "$last" ]]; then
+    log_info "Cutting the first release of $version on top of $main"
+    git checkout -q --detach "origin/$main"
+else
+    if git merge-base --is-ancestor "origin/$main" "$last"; then
+        log_error "There is nothing new on $main since $last"
+        exit 1
+    fi
+    number=$(( ${last##*-lqx} + 1 ))
+    log_info "Merging $main into $last"
+    git checkout -q --detach "$last"
+    if ! git merge -q --no-ff --log -m "Merge branch '$main' into $series/main-liquorix" "origin/$main"; then
+        git merge --abort
+        log_error "Merging $main into $last conflicts"
+        exit 1
+    fi
+fi
+
+declare tag="v$version-lqx$number"
+sed -r -i "s/^EXTRAVERSION = .*/EXTRAVERSION = -lqx$number/" Makefile
+git add Makefile
+git commit -q -m "Cut $tag"
+git tag -s "$tag" -m "Cut $tag"
+log_info "Tagged $tag"
+
+if (( dry_run )); then
+    log_info "Dry run, not pushing $tag"
+else
+    git push -q origin "refs/tags/$tag"
+    log_info "Pushed $tag"
+fi

@@ -138,3 +138,17 @@ bootstrap_image() {
             "${dir_base:?}"/
     fi
 }
+
+# The zen-kernel branch a Liquorix release is cut from: the X.Y/main given, or else the newest X.Y/main on the remote.
+# Usage: zk_main_branch [X.Y/main] [remote]
+zk_main_branch() {
+    local main="${1:-}" remote="${2:-origin}"
+    if [[ -z "$main" ]]; then
+        main=$(git ls-remote --heads "$remote" '*/main' | grep -Po 'refs/heads/\K[0-9]+\.[0-9]+/main$' | sort -V | tail -n1) || true
+    fi
+    if [[ ! "$main" =~ ^[0-9]+\.[0-9]+/main$ ]]; then
+        log_error "'${1:-}' is not an X.Y/main branch, or $remote has none"
+        return 1
+    fi
+    echo "$main"
+}
