@@ -2,7 +2,8 @@
 
 # Upload the assets of a Liquorix release to its GitHub release on zen-kernel, in a zen-kernel checkout: the diff
 # from the mainline release to the tag as vX.Y.Z-lqxN.patch.xz, and its signature.  The release is created, or its
-# assets are replaced when it already exists.  The files are written to $ZK_ASSET_DIR (default: ..).
+# assets are replaced when it already exists.  The files are written to $ZK_ASSET_DIR (default: ..), and the patch
+# is signed with $ZK_GPG_KEY, or else gpg's default key.
 #
 #     zk-update-assets.sh [-n] [vX.Y.Z-lqxN]     (default: the tag at HEAD; -n: write and sign, don't upload)
 
@@ -39,7 +40,7 @@ declare patch="$dir/$tag.patch.xz"
 mkdir -p "$dir"
 git diff "$base" "$tag" | xz -9 > "$patch"
 rm -f "$patch.sig"
-gpg --output "$patch.sig" --detach-sign "$patch"
+gpg ${ZK_GPG_KEY:+--local-user "$ZK_GPG_KEY"} --output "$patch.sig" --detach-sign "$patch"
 log_info "Wrote and signed $patch"
 
 if (( dry_run )); then

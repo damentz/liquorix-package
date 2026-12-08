@@ -6,6 +6,8 @@
 # only the signed tag vX.Y.Z-lqxN is pushed, never a branch.  HEAD is left detached at the tag.
 #
 #     zk-cut-release.sh [-n] [X.Y/main]     (default: the newest X.Y/main on origin; -n: don't push the tag)
+#
+# The tag is signed with $ZK_GPG_KEY, or else git's default key.
 
 set -euo pipefail
 
@@ -70,7 +72,7 @@ declare tag="v$version-lqx$number"
 sed -r -i "s/^EXTRAVERSION = .*/EXTRAVERSION = -lqx$number/" Makefile
 git add Makefile
 git commit -q -m "Cut $tag"
-git tag -s "$tag" -m "Cut $tag"
+git tag -s ${ZK_GPG_KEY:+-u "$ZK_GPG_KEY"} "$tag" -m "Cut $tag"
 log_info "Tagged $tag"
 
 if (( dry_run )); then

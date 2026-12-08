@@ -13,6 +13,11 @@ trap 'gpgconf --kill gpg-agent > /dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
 export GNUPGHOME=$tmp/gnupg
 mkdir -m 700 "$GNUPGHOME"
 gpg --batch -q --passphrase '' --quick-gen-key 'Test <test@localhost>' ed25519 sign never 2> /dev/null
+# A second key that is the default one: the scripts must sign with ZK_GPG_KEY
+gpg --batch -q --passphrase '' --quick-gen-key 'Other <other@localhost>' ed25519 sign never 2> /dev/null
+echo 'default-key other@localhost' > "$GNUPGHOME/gpg.conf"
+ZK_GPG_KEY=$(gpg --list-secret-keys --with-colons test@localhost 2> /dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
+export ZK_GPG_KEY
 export GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@localhost GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@localhost
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 
@@ -68,14 +73,16 @@ expect "on top of the last tag merged with main" "Merge branch '1.2/main' into 1
     "$(g zen log -1 --format=%s v1.2.3-lqx2^)"
 expect "the merge lists what it brings in" "1" "$(g zen log -1 --format=%b v1.2.3-lqx2^ | grep -c 'a: two')"
 expect "the Makefile carries the tag" "-lqx2" "$(g zen show v1.2.3-lqx2:Makefile | grep -Po '^EXTRAVERSION = \K.*')"
-expect "the tag is signed" "0" "$(g zen verify-tag v1.2.3-lqx2 > /dev/null 2>&1 && echo 0 || echo 1)"
+expect "the tag is signed with ZK_GPG_KEY" "$ZK_GPG_KEY" \
+    "$(g zen verify-tag --raw v1.2.3-lqx2 2>&1 | grep -Po '^\[GNUPG:\] VALIDSIG \K\S+')"
 expect "the tag message" "Cut v1.2.3-lqx2" "$(g zen tag -l --format='%(contents:subject)' v1.2.3-lqx2)"
 expect "no branch is pushed" "1.1/main 1.2/main" "$(g zen branch --format='%(refname:short)' | paste -sd' ')"
 expect "HEAD is left at the tag" "v1.2.3-lqx2" "$(g clone describe --exact-match --tags HEAD)"
 
 expect "the assets of HEAD are uploaded" "0" "$(ZK_ASSET_DIR="$tmp/assets" run zk-update-assets.sh)"
 expect "the patch is the diff from mainline" "$(g clone diff v1.2 v1.2.3-lqx2)" "$(xz -dc "$tmp/assets/v1.2.3-lqx2.patch.xz")"
-expect "the patch is signed" "0" "$(gpg -q --verify "$tmp/assets/v1.2.3-lqx2.patch.xz.sig" 2> /dev/null && echo 0 || echo 1)"
+expect "the patch is signed with ZK_GPG_KEY" "$ZK_GPG_KEY" \
+    "$(gpg --status-fd 1 --verify "$tmp/assets/v1.2.3-lqx2.patch.xz.sig" 2> /dev/null | grep -Po '^\[GNUPG:\] VALIDSIG \K\S+')"
 expect "a new release is created" "1" "$(grep -c '^release create v1.2.3-lqx2 .*--repo zen-kernel/zen-kernel' "$tmp/gh.log")"
 
 echo v1.2.3-lqx2 > "$tmp/releases"
