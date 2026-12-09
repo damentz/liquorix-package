@@ -1,6 +1,7 @@
 #!/bin/bash
-# Checks scripts/zk-clone.sh, zk-cut-release.sh and zk-update-assets.sh against small local repositories standing in
-# for zen-kernel and mainline, with a throwaway signing key and a gh that only records its arguments.
+# Checks scripts/zk-clone.sh, zk-cut-release.sh, zk-update-assets.sh and zk-fetch-release.sh against small local
+# repositories standing in for zen-kernel and mainline, with a throwaway signing key and a gh that only records its
+# arguments.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 fail=0
@@ -106,6 +107,27 @@ g clone checkout -q -- a
 expect "a series that isn't on origin is refused" "1" "$([[ "$(run zk-cut-release.sh -n 9.9/main)" != 0 ]] && echo 1)"
 expect "a branch that isn't X.Y/main is refused" "1" "$(run zk-cut-release.sh -n 1.2/fixes)"
 expect "a tag that doesn't exist is refused" "1" "$(ZK_ASSET_DIR="$tmp/assets" run zk-update-assets.sh -n v1.2.9-lqx1)"
+
+# A checkout that didn't cut the release fetches its tag
+git clone -q "$tmp/zen" "$tmp/work"
+g work tag -d v1.2.3-lqx2 > /dev/null
+fetch() { (cd "$tmp/work" && "$scripts/zk-fetch-release.sh" "$@") > "$tmp/log" 2>&1 && echo 0 || echo "$?"; }
+expect "the newest release tag is fetched" "0" "$(fetch)"
+expect "as it is on origin" "$(g zen rev-parse v1.2.3-lqx2)" "$(g work rev-parse v1.2.3-lqx2)"
+expect "fetching it again changes nothing" "0" "$(fetch v1.2.3-lqx2)"
+g work tag -sfm 'Cut v1.2.3-lqx2 here' v1.2.3-lqx2 'v1.2.3-lqx2^{commit}' > /dev/null
+expect "a local tag with the same files is replaced" "0" "$(fetch)"
+expect "by the one on origin" "$(g zen rev-parse v1.2.3-lqx2)" "$(g work rev-parse v1.2.3-lqx2)"
+g work tag -sfm 'Cut v1.2.3-lqx2 here' v1.2.3-lqx2 origin/1.2/main > /dev/null
+expect "a local tag with other files is refused" "1" "$(fetch)"
+expect "and kept" "$(g work rev-parse origin/1.2/main)" "$(g work rev-parse 'v1.2.3-lqx2^{commit}')"
+g work tag -d v1.2.3-lqx2 > /dev/null
+other_key=$(gpg --list-secret-keys --with-colons other@localhost 2> /dev/null | awk -F: '$1 == "fpr" { print $10; exit }')
+expect "a tag signed with ZK_GPG_KEY is fetched" "0" "$(fetch)"
+g work tag -d v1.2.3-lqx2 > /dev/null
+expect "a tag signed with another key is refused" "1" "$(ZK_GPG_KEY=$other_key fetch)"
+expect "and not fetched" "" "$(g work tag -l v1.2.3-lqx2)"
+expect "a tag that isn't on origin is refused" "1" "$(fetch v1.2.9-lqx1)"
 
 if [[ "$fail" != 0 ]]; then
     cat "$tmp/log" >&2
