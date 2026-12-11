@@ -3,7 +3,7 @@
 #   releases.sh            current (stable) + pending (branched, rawhide)
 #   releases.sh current    stable releases only
 # BODHI_JSON=<file> reads a saved Bodhi response instead of querying.
-# The last good response is cached: reused for a week, and beyond that while Bodhi is down.
+# Bodhi is asked every time.  The last good response is kept only as a fallback for when it's down.
 
 set -euo pipefail
 
@@ -27,9 +27,7 @@ print(*versions, sep="\n")
 declare json
 if [[ -n "${BODHI_JSON:-}" ]]; then
     parse < "$BODHI_JSON"
-elif [[ -n "$(find "$cache" -mtime -7 2>/dev/null)" ]] && parse < "$cache"; then
-    : # Releases change a few times a year, a week-old response is as good as a live one
-elif json=$(curl -fsS --retry 3 "$url") && parse <<< "$json"; then
+elif json=$(curl -fsS --retry 3 --connect-timeout 10 --max-time 30 "$url") && parse <<< "$json"; then
     # Only a response that parsed is worth keeping
     mkdir -p "${cache%/*}"
     printf '%s\n' "$json" > "$cache.tmp"
