@@ -52,6 +52,8 @@ if [[ $published -eq 0 ]]; then
     exit 1
 fi
 
+"$dir_scripts/repo_prune-eol.sh" "$repo_local_path"
+
 log_info "Updating repo file and public key in $repo_local_path"
 cp -v "$dir_scripts/liquorix.repo" "$repo_local_path/liquorix.repo"
 gpg --batch --yes --armor --output "$repo_local_path/RPM-GPG-KEY-liquorix" --export "$gpg_key"

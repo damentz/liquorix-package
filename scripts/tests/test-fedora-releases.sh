@@ -38,4 +38,14 @@ source ../lib.sh
 source ../fedora/env.sh
 expect "fedora_releases detects" "43 44 45 46" "$(fedora_releases | xargs)"
 expect "RELEASES_FEDORA overrides" "44" "$(RELEASES_FEDORA=44 fedora_releases | xargs)"
+
+# End-of-life trees go, anything else stays (fixture: 43 is the oldest supported release)
+repo="$cache_home/repo"
+mkdir -p "$repo"/{41,42,43,46,47}/x86_64 "$repo/keep"
+touch "$repo/liquorix.repo"
+RELEASES_FEDORA=46 ../fedora/repo_prune-eol.sh "$repo" > /dev/null
+expect "prune removes end-of-life" "43 46 47 keep liquorix.repo" "$(cd "$repo" && echo *)"
+mkdir "$repo/42"
+BODHI_JSON=/nonexistent ../fedora/repo_prune-eol.sh "$repo" 2>/dev/null
+expect "prune without Bodhi keeps all" "42 43 46 47 keep liquorix.repo" "$(cd "$repo" && echo *)"
 exit $fail
