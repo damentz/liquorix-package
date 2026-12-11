@@ -52,7 +52,7 @@ make bootstrap-fedora
 
 Subsequent runs will update the existing images rather than performing a full build.
 
-Fedora releases are detected from [Bodhi](https://bodhi.fedoraproject.org/releases/): every current, branched, and rawhide release.  Run `make fedora-releases` to see the list, or set `RELEASES_FEDORA="44"` to override it.
+Fedora releases are detected from [Bodhi](https://bodhi.fedoraproject.org/releases/): every current, branched, and rawhide release.  Run `make fedora-releases` to see the list, or set `RELEASES_FEDORA="44"` to override it.  Bodhi is asked every time; the last response is kept in `~/.cache/liquorix-package/` and used only when Bodhi is down.
 
 ### Build Source and Binary Packages
 
@@ -122,7 +122,7 @@ When a valid key is configured, packages are signed automatically during the bui
 
 ### Installing on Fedora
 
-Fedora builds are published at `https://liquorix.net/fedora/<release>/x86_64/`, with signed packages and repository metadata:
+Fedora builds are published at `https://liquorix.net/fedora/<release>/x86_64/`, with signed packages and repository metadata.  A release's repository is removed once Fedora ends its support:
 
 ```shell
 sudo curl -fsSL -o /etc/yum.repos.d/liquorix.repo https://liquorix.net/fedora/liquorix.repo
