@@ -12,7 +12,7 @@
 set -euo pipefail
 
 # shellcheck source=lib.sh
-source "$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )/lib.sh"
+source "$( dirname "$( readlink -f "${BASH_SOURCE[0]}" )" )/lib.sh"
 
 declare -i dry_run=0
 if [[ "${1:-}" == "-n" ]]; then

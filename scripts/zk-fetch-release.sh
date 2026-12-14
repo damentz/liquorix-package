@@ -10,7 +10,7 @@
 set -euo pipefail
 
 # shellcheck source=lib.sh
-source "$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )/lib.sh"
+source "$( dirname "$( readlink -f "${BASH_SOURCE[0]}" )" )/lib.sh"
 
 if [[ ! -f "Makefile" ]] || ! git rev-parse --git-dir > /dev/null 2>&1; then
     log_error "Not in a Linux git checkout!"

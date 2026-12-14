@@ -10,7 +10,7 @@
 set -euo pipefail
 
 # shellcheck source=lib.sh
-source "$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )/lib.sh"
+source "$( dirname "$( readlink -f "${BASH_SOURCE[0]}" )" )/lib.sh"
 
 declare dir=${1:?Usage: zk-clone.sh <directory> [X.Y/main]}
 declare repo=${ZEN_KERNEL_REPO:-https://github.com/zen-kernel/zen-kernel.git}
