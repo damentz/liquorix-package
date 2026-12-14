@@ -202,14 +202,42 @@ expect "--dry-run: shows entry" "yes" \
     "$(grep -q '| linux-liquorix (1.2-2) unstable; urgency=medium' "$tmp/out" && echo yes || echo no)"
 expect "--dry-run: shows abiname" "yes" "$(grep -q 'abiname: 2-1 -> 4-1' "$tmp/out" && echo yes || echo no)"
 
+# --- no zen tag: the newest of the series, previewed and confirmed ------------------------
+before="$(state)"
+rc=0; run || rc=$?
+expect "no tag, no answer: fails" "1" "$rc"
+expect "no tag, no answer: repo untouched" "$before" "$(state)"
+expect "no tag: takes the newest tag" "yes" \
+    "$(grep -q 'Preview: 1.2-1 (v1.2.2-lqx1) -> 1.2-2 (v1.2.4-lqx1)' "$tmp/out" && echo yes || echo no)"
+expect "no tag: points at --help" "yes" "$(grep -q 'Ctrl+C.*--help' "$tmp/out" && echo yes || echo no)"
+rc=0; echo n | "$release" -C "$work" -z "$zen" --no-sign > "$tmp/out" 2>&1 || rc=$?
+expect "no tag, answer n: fails" "1" "$rc"
+expect "no tag, answer n: repo untouched" "$before" "$(state)"
+rc=0; run -n || rc=$?
+expect "no tag, --dry-run: exit 0 without asking" "0|0" "$rc|$(grep -c 'Make this release' "$tmp/out" || true)"
+expect "no tag, --dry-run: changes nothing" "$before" "$(state)"
+# A tag of another series, and one that isn't a release, are not taken
+git -C "$zen" tag v1.3.0-lqx1 v1.2.4-lqx1
+git -C "$zen" tag v1.2.9-lqx1-rc1 v1.2.4-lqx1
+rc=0; echo y | "$release" -C "$work" -z "$zen" --no-sign --no-push > "$tmp/out" 2>&1 || rc=$?
+git -C "$zen" tag -d v1.3.0-lqx1 v1.2.9-lqx1-rc1 > /dev/null
+expect "no tag, answer y: exit 0" "0" "$rc"
+expect "no tag, answer y: releases the newest" "v1.2.4-lqx1" "$("$version" -C "$work/linux-liquorix" get tag)"
+expect "no tag, answer y: tagged" "$(git -C "$work" rev-parse HEAD)" "$(git -C "$work" rev-parse '1.2-2^{commit}')"
+git -C "$work" push -q --atomic origin 1.2/master 1.2-2
+refuses "no tag, nothing newer"
+expect "no tag, nothing newer: points at zk-fetch-release.sh" "yes" \
+    "$(grep -q 'zk-fetch-release.sh' "$tmp/out" && echo yes || echo no)"
+
 # make test failure: commits stay, no tag, no push, undo hint.
+work="$tmp/c/work"; make_lp "$tmp/c"
 touch "$work/.fail-tests"
 rc=0; run -y v1.2.4-lqx1 || rc=$?
 expect "make test fails: exit 1" "1" "$rc"
 expect "make test fails: commits kept" "3" "$(git -C "$work" rev-list --count origin/1.2/master..HEAD)"
 expect "make test fails: no tag" "" "$(git -C "$work" tag -l 1.2-2)"
 expect "make test fails: nothing pushed" "$(git -C "$work" rev-parse HEAD~3)" \
-    "$(git -C "$tmp/b/origin.git" rev-parse 1.2/master)"
+    "$(git -C "$tmp/c/origin.git" rev-parse 1.2/master)"
 expect "make test fails: undo hint" "yes" \
     "$(grep -q 'reset --hard origin/1.2/master' "$tmp/out" && echo yes || echo no)"
 

@@ -132,8 +132,7 @@ check-version: ## Verify changelog, defines and patches/series agree on the rele
 
 # RELEASE_ARGS: extra scripts/release.sh options, e.g. RELEASE_ARGS='-m "fix x" --no-push'
 .PHONY: release
-release: ## Cut a release from a zen-kernel tag (needs ZEN_TAG)
-	$(if $(ZEN_TAG),,$(error ZEN_TAG is required, e.g. make release ZEN_TAG=v7.3.8-lqx1))
+release: ## Cut a release from a zen-kernel tag (ZEN_TAG, default: the newest, previewed first)
 	$(SCRIPTS)/release.sh $(RELEASE_ARGS) $(ZEN_TAG)
 
 test: ## Run script tests

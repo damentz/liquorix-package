@@ -1,7 +1,11 @@
 #!/bin/bash
 # Cut a liquorix-package release from a zen-kernel Liquorix tag.
 #
-# Usage: scripts/release.sh [options] <zen-tag>        e.g. scripts/release.sh v7.3.8-lqx1
+# Usage: scripts/release.sh [options] [zen-tag]        e.g. scripts/release.sh v7.3.8-lqx1
+#
+# Without a zen tag it takes the newest Liquorix tag of this branch's series in the zen-kernel
+# checkout (fetch the one Jenkins cut with zk-fetch-release.sh first), shows what it would do
+# and asks before doing it.
 #
 #   -z, --zen-dir DIR   zen-kernel checkout (default: $ZEN_KERNEL_DIR, else ../zen-kernel)
 #   -m, --message TEXT  changelog bullet; repeatable; a line starting with spaces is a
@@ -10,7 +14,7 @@
 #   -C, --repo DIR      liquorix-package checkout (default: the one holding this script)
 #       --no-sign       unsigned tag, skip zen tag verification (tests only)
 #       --no-push       stop after tagging, print the push command
-#   -y, --yes           push without asking
+#   -y, --yes           don't ask, neither before the release nor before the push
 #   -n, --dry-run       print what would change, touch nothing
 #   -h, --help          show this help
 #
@@ -23,13 +27,13 @@ dir_script="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib.sh
 source "$dir_script/lib.sh"
 
-usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit "${1:-2}"; }
+usage() { sed -n '2,/^[^#]/{/^#/s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"; exit "${1:-2}"; }
 die()   { log_error "$*"; exit 1; }
 
 repo="${dir_script%/*}"
 zen_dir="${ZEN_KERNEL_DIR:-}"
 messages=()
-edit=0 sign=1 push=ask dry_run=0
+edit=0 sign=1 push=ask dry_run=0 yes=0
 zen_tag=''
 
 while [[ $# -gt 0 ]]; do
@@ -40,14 +44,13 @@ while [[ $# -gt 0 ]]; do
         -e|--edit)    edit=1; shift ;;
         --no-sign)    sign=0; shift ;;
         --no-push)    push=no; shift ;;
-        -y|--yes)     [[ "$push" == no ]] || push=yes; shift ;;
+        -y|--yes)     yes=1; [[ "$push" == no ]] || push=yes; shift ;;
         -n|--dry-run) dry_run=1; shift ;;
         -h|--help)    usage 0 ;;
         -*)           log_error "unknown option '$1'"; usage ;;
         *)            [[ -z "$zen_tag" ]] || usage; zen_tag="$1"; shift ;;
     esac
 done
-[[ -n "$zen_tag" ]] || usage
 
 repo="$(cd "$repo" && git rev-parse --show-toplevel)" || die "not a git checkout: $repo"
 [[ -n "$zen_dir" ]] || zen_dir="$repo/../zen-kernel"
@@ -64,6 +67,21 @@ patch_dir="$debian/patches/zen"
 lp()      { git -C "$repo" "$@"; }
 zk()      { git -C "$zen_dir" "$@"; }
 version() { "$dir_script/version" -C "$tree" "$@"; }
+
+# 0. No zen tag given: take the newest Liquorix tag of this branch's series in zen-kernel, and show
+# what would be done before doing it.
+auto=0 preview=0
+if [[ -z "$zen_tag" ]]; then
+    auto=1
+    (( dry_run || yes )) || preview=1
+    eval "$(version env)"
+    # shellcheck disable=SC2154  # version_kernel comes from 'version env'
+    zen_tag="$(zk tag -l "v${version_kernel}.*" \
+        | grep -E "^v${version_kernel//./\\.}\.(0|[1-9][0-9]*)-lqx[1-9][0-9]*$" | sort -V | tail -n1 || true)"
+    [[ -n "$zen_tag" ]] \
+        || die "no v${version_kernel}.Z-lqxN tag in $zen_dir; fetch the one Jenkins cut with zk-fetch-release.sh"
+    log_info "No zen tag given, taking the newest in $zen_dir: $zen_tag"
+fi
 
 # 1. Parse the zen tag.
 # Plain numbers only: a leading zero would end up in every package version, and lqx starts at 1
@@ -112,6 +130,8 @@ if [[ "$head" != "$upstream_head" ]]; then
 fi
 
 if (( new_sub < cur_sub )) || (( new_sub == cur_sub && new_lqx <= cur_lqx )); then
+    (( ! auto )) || die "$zen_tag, the newest tag in $zen_dir, is not newer than the current version" \
+        "$cur_tag; fetch the one Jenkins cut with zk-fetch-release.sh, or name a tag"
     die "$zen_tag is not newer than the current version $cur_tag"
 fi
 if lp rev-parse --verify --quiet "refs/tags/$release_tag" >/dev/null; then
@@ -176,7 +196,55 @@ trap 'rm -f "$entry_file" "$patch_tmp"' EXIT
     echo " -- ${maintainer}  ${release_date}"
 } > "$entry_file"
 
-if (( need_edit && ! dry_run )); then
+tag_message() { sed '1s/ unstable; urgency=medium$//' "$entry_file"; }
+push_cmd="git -C $repo push --atomic origin $branch $release_tag"
+
+# 4. Generate the patch. Pin every option that changes the bytes: the committed patches
+# are histogram diffs whose hunk headers come from the kernel's .gitattributes diff drivers
+# (read from the tag, not the checkout, so the checked-out branch does not matter), and
+# user config (noprefix, external drivers, colour) must not leak in.
+zk --attr-source="$zen_tag" -c diff.noprefix=false -c diff.mnemonicPrefix=false -c core.quotePath=true \
+    diff --no-color --no-ext-diff --no-textconv --find-renames --diff-algorithm=histogram \
+    "v$new_kernel" "$zen_tag" > "$patch_tmp"
+[[ -s "$patch_tmp" ]] || die "git diff v$new_kernel $zen_tag is empty"
+
+patch_rel="linux-liquorix/debian/patches/zen/${zen_tag}.patch"
+mapfile -t old_patches < <(cd "$repo" && git ls-files 'linux-liquorix/debian/patches/zen/v*.patch')
+old_series_line="$(grep -m1 -E '^zen/v[0-9].*\.patch$' "$series" || true)"
+[[ -n "$old_series_line" ]] || die "no zen patch entry in $series"
+
+quote() { sed 's/^/  | /'; }
+if (( dry_run || preview )); then
+    echo "$( (( dry_run )) && echo 'Dry run' || echo 'Preview' ):" \
+        "$cur_kernel-$cur_pkgrev ($cur_tag) -> $release_tag ($zen_tag) in $repo"
+    echo
+    echo "Commit 1: Update patch to $zen_tag"
+    for p in "${old_patches[@]}"; do echo "  delete $p"; done
+    echo "  write  $patch_rel ($(wc -l < "$patch_tmp") lines, $(wc -c < "$patch_tmp") bytes, git diff v$new_kernel $zen_tag)"
+    echo "  series '$old_series_line' -> 'zen/${zen_tag}.patch'"
+    echo "Commit 2: Bump version to ${new_upstream}-${new_lqx}"
+    echo "  defines abiname: $cur_abiname -> $new_abiname"
+    echo "Commit 3: Update changelog for $release_tag"
+    quote < "$entry_file"
+    (( ! need_edit )) || echo "  (the editor would open on this entry, with the zen commit list)"
+    echo "Then: scripts/version check, make test"
+    echo "Tag $release_tag ($( (( sign )) && echo signed || echo unsigned)), message:"
+    tag_message | quote
+    if [[ "$push" == no ]]; then echo "Push: not pushing; would print: $push_cmd"
+    else echo "Push ($( [[ "$push" == yes ]] && echo without asking || echo after confirmation)): $push_cmd"; fi
+    (( ! dry_run )) || exit 0
+
+    echo
+    echo "Answer N or press Ctrl+C to stop, and run $0 --help for the options."
+    answer=''
+    read -r -p "Make this release? [y/N] " answer || true
+    if [[ ! "$answer" =~ ^[Yy]([Ee][Ss])?$ ]]; then
+        log_info "Stopped, nothing changed"
+        exit 1
+    fi
+fi
+
+if (( need_edit )); then
     {
         echo
         echo "# Lines starting with '#' are removed. Bullets are '  * text', sub-items '   - text'."
@@ -196,44 +264,6 @@ if (( need_edit && ! dry_run )); then
     [[ "$(tail -n1 "$entry_file")" =~ ^\ --\ .+\>\ \ .+ ]] || die "changelog entry must end with the ' -- ' trailer"
     grep -qP '^  \* (?!update version to )' "$entry_file" \
         || die "changelog entry has no bullet besides 'update version'; aborting"
-fi
-
-tag_message="$(sed '1s/ unstable; urgency=medium$//' "$entry_file")"
-push_cmd="git -C $repo push --atomic origin $branch $release_tag"
-
-# 4. Generate the patch. Pin every option that changes the bytes: the committed patches
-# are histogram diffs whose hunk headers come from the kernel's .gitattributes diff drivers
-# (read from the tag, not the checkout, so the checked-out branch does not matter), and
-# user config (noprefix, external drivers, colour) must not leak in.
-zk --attr-source="$zen_tag" -c diff.noprefix=false -c diff.mnemonicPrefix=false -c core.quotePath=true \
-    diff --no-color --no-ext-diff --no-textconv --find-renames --diff-algorithm=histogram \
-    "v$new_kernel" "$zen_tag" > "$patch_tmp"
-[[ -s "$patch_tmp" ]] || die "git diff v$new_kernel $zen_tag is empty"
-
-patch_rel="linux-liquorix/debian/patches/zen/${zen_tag}.patch"
-mapfile -t old_patches < <(cd "$repo" && git ls-files 'linux-liquorix/debian/patches/zen/v*.patch')
-old_series_line="$(grep -m1 -E '^zen/v[0-9].*\.patch$' "$series" || true)"
-[[ -n "$old_series_line" ]] || die "no zen patch entry in $series"
-
-quote() { sed 's/^/  | /'; }
-if (( dry_run )); then
-    echo "Dry run: $cur_kernel-$cur_pkgrev ($cur_tag) -> $release_tag ($zen_tag) in $repo"
-    echo
-    echo "Commit 1: Update patch to $zen_tag"
-    for p in "${old_patches[@]}"; do echo "  delete $p"; done
-    echo "  write  $patch_rel ($(wc -l < "$patch_tmp") lines, $(wc -c < "$patch_tmp") bytes, git diff v$new_kernel $zen_tag)"
-    echo "  series '$old_series_line' -> 'zen/${zen_tag}.patch'"
-    echo "Commit 2: Bump version to ${new_upstream}-${new_lqx}"
-    echo "  defines abiname: $cur_abiname -> $new_abiname"
-    echo "Commit 3: Update changelog for $release_tag"
-    quote < "$entry_file"
-    (( ! need_edit )) || echo "  (the editor would open on this entry, with the zen commit list)"
-    echo "Then: scripts/version check, make test"
-    echo "Tag $release_tag ($( (( sign )) && echo signed || echo unsigned)), message:"
-    quote <<< "$tag_message"
-    if [[ "$push" == no ]]; then echo "Push: not pushing; would print: $push_cmd"
-    else echo "Push ($( [[ "$push" == yes ]] && echo without asking || echo after confirmation)): $push_cmd"; fi
-    exit 0
 fi
 
 # Release commits are not signed today; --no-sign also overrides a commit.gpgsign config.
@@ -276,9 +306,9 @@ make -C "$repo" --no-print-directory test || fail_checks "make test failed"
 
 # 8. Tag.
 if (( sign )); then
-    lp tag -s "$release_tag" -m "$tag_message" || fail_checks "git tag -s failed"
+    lp tag -s "$release_tag" -m "$(tag_message)" || fail_checks "git tag -s failed"
 else
-    lp tag -a "$release_tag" -m "$tag_message"
+    lp tag -a "$release_tag" -m "$(tag_message)"
 fi
 log_info "Tagged $release_tag"
 
