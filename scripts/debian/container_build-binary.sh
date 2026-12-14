@@ -19,7 +19,7 @@ function prepare_env {
     mkdir -pv "$dir_build/$package_name"
 
     log_info "Copying source packages to $dir_build/"
-    cp -arv "$dir_artifacts/"*"${version}".* "$dir_build/"
+    cp -av "$dir_artifacts/"*"${version}".* "$dir_build/"
 
     if [[ ! -L "$dir_build/$package_source" ]]; then
         log_info "Missing symlink: $dir_build/$package_source, creating"
@@ -58,4 +58,4 @@ $schedtool dpkg-buildpackage --build=binary
 log_info "Copying binary packages to bind mount: $dir_artifacts/"
 mkdir -p "$dir_artifacts"
 
-cp -arv "$dir_build/"*"${version}"_"${arch}"* "$dir_artifacts/"
+cp -av "$dir_build/"*"${version}"_"${arch}"* "$dir_artifacts/"

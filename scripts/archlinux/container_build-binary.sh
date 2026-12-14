@@ -59,7 +59,7 @@ done
 
 sudo mkdir -vp "$dir_artifacts"
 sudo chown -R "$build_user":"$build_user" "$dir_artifacts"
-cp -arv "$dir_build/"*.pkg.tar* "$dir_artifacts/"
+cp -av "$dir_build/"*.pkg.tar* "$dir_artifacts/"
 
 cd "$dir_artifacts" || exit
 # The job archives the packages of a custom build, they don't go into the repository

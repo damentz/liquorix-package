@@ -28,7 +28,7 @@ tree() {
 # Usage: archive NAME.  $tmp/NAME as GitHub packs a tag, in $tmp/NAME.tar.gz
 archive() {
     rm -rf "$tmp/pack" && mkdir -p "$tmp/pack/liquorix-package-tag"
-    cp -r "$tmp/$1" "$tmp/pack/liquorix-package-tag/linux-liquorix"
+    cp -R "$tmp/$1" "$tmp/pack/liquorix-package-tag/linux-liquorix"
     tar -czf "$tmp/$1.tar.gz" -C "$tmp/pack" liquorix-package-tag
 }
 # Usage: result TREE ARCHIVE.  Prints accept or refuse, the output goes to $tmp/log

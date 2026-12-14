@@ -194,7 +194,7 @@ if (( need_edit && ! dry_run )); then
     printf '%s\n' "$edited" > "$entry_file"
     [[ "$(head -n1 "$entry_file")" == "$header" ]] || die "changelog entry must start with '$header'"
     [[ "$(tail -n1 "$entry_file")" =~ ^\ --\ .+\>\ \ .+ ]] || die "changelog entry must end with the ' -- ' trailer"
-    grep -E '^  \* ' "$entry_file" | grep -qv '^  \* update version to ' \
+    grep -qP '^  \* (?!update version to )' "$entry_file" \
         || die "changelog entry has no bullet besides 'update version'; aborting"
 fi
 

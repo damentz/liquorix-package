@@ -32,4 +32,4 @@ build_source_package "$release" "$version"
 
 log_info "Copying sources to bind mount: $dir_artifacts/"
 mkdir -p "$dir_artifacts"
-cp -arv "$dir_build/"*"$version"* "$dir_artifacts/"
+cp -av "$dir_build/"*"$version"* "$dir_artifacts/"

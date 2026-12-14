@@ -66,7 +66,7 @@ function prepare_env {
     mkdir -pv "$dir_build/$package_name"
 
     log_info "Copying $package_name/debian to $dir_build/$package_name/"
-    cp -raf "$dir_package/debian" "$dir_build/$package_name/"
+    cp -af "$dir_package/debian" "$dir_build/$package_name/"
 
     # Fakeroot has a 15% chance of failing for a semop error in docker
     local maintainerclean='fakeroot debian/rules maintainerclean'

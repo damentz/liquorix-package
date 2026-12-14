@@ -69,7 +69,7 @@ gpg_key="$(
 rpm --addsign "$rpmbuild_dir/RPMS/x86_64/"*.rpm || log_warn "GPG signing failed, skipping"
 
 sudo chown -R "$build_user":"$build_user" "$dir_artifacts"
-cp -arv "$rpmbuild_dir/RPMS/x86_64/"*.rpm "$dir_artifacts/"
+cp -av "$rpmbuild_dir/RPMS/x86_64/"*.rpm "$dir_artifacts/"
 
 # Create repository metadata
 log_info "Creating RPM repository"

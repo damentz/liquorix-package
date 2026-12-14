@@ -20,7 +20,7 @@ fi
 declare tag=${1:-}
 if [[ -z "$tag" ]]; then
     declare main series
-    main=$(zk_main_branch)
+    main=$(zk_main_branch '')
     series=${main%/main}
     tag=$(git ls-remote --tags --refs origin "v$series.*-lqx*" | grep -Po "refs/tags/\Kv\Q$series\E\.\d+-lqx\d+$" \
         | sort -V | tail -n1) || true
