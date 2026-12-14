@@ -63,6 +63,24 @@ expect "says the download failed" 1 "$(grep -c '^\[ERROR\] Could not download th
 expect "keyring without the signer fails" 1 "$(run a.sign '' KERNEL_KEYRING=/dev/null)"
 expect "empty allow-list fails" 1 "$(run a.sign '' KERNEL_SIGNERS=' ')"
 
+# Without KERNEL_KEYRING the keys are fetched one file per key, named by the last 16 digits of the fingerprint
+mkdir "$tmp/keys"
+gpg --armor --export "$fpr_a" > "$tmp/keys/${fpr_a: -16}.asc"
+gpg --armor --export "$fpr_b" > "$tmp/keys/${fpr_c: -16}.asc"
+expect "fetched key passes" 0 "$(run a.sign '' KERNEL_KEYRING= KERNEL_KEYS_URL="file://$tmp/keys")"
+expect "says how many keys arrived" 1 "$(grep -c '^\[INFO \] Imported 1 of 1 kernel signing keys' "$tmp/log")"
+expect "one missing key of two still passes" 0 \
+    "$(run a.sign '' KERNEL_KEYRING= KERNEL_KEYS_URL="file://$tmp/keys" KERNEL_SIGNERS="$fpr_a $fpr_b")"
+expect "and warns about it" 1 "$(grep -c "^\[WARN \] Could not download the kernel signing key $fpr_b" "$tmp/log")"
+expect "no key arriving fails" 1 "$(run a.sign '' KERNEL_KEYRING= KERNEL_KEYS_URL="file://$tmp/nowhere")"
+expect "a file holding another key fails" 1 \
+    "$(run a.sign '' KERNEL_KEYRING= KERNEL_KEYS_URL="file://$tmp/keys" KERNEL_SIGNERS="$fpr_c")"
+expect "and says so" 1 "$(grep -c "does not hold the key $fpr_c" "$tmp/log")"
+fetch=$PWD/scripts/fetch-kernel-keys.sh
+expect "fetching nothing fails" 1 "$(GNUPGHOME="$tmp/empty" KERNEL_KEYS_URL="file://$tmp/nowhere" "$fetch" "$fpr_a" \
+    > /dev/null 2>&1 && echo 0 || echo "$?")"
+expect "a bad fingerprint is refused" 2 "$("$fetch" 1234 > /dev/null 2>&1 && echo 0 || echo "$?")"
+
 # Changed after signing: same name, other content
 mkdir -p "$tmp/evil/linux-1.2"
 echo 'VERSION = 2' > "$tmp/evil/linux-1.2/Makefile"
@@ -83,7 +101,7 @@ expect "existing signature is not downloaded again" 0 "$(cd "$tmp/work" && \
 
 # Hosts without xz decompress with python3, hosts with neither fail
 mkdir "$tmp/bin"
-for c in awk cat curl dirname env gpg gpgconf mktemp mv python3 rm; do
+for c in awk cat curl dirname env gpg gpgconf mktemp mv python3 readlink rm; do
     ln -s "$(command -v "$c")" "$tmp/bin/$c"
 done
 expect "python3 fallback passes" 0 "$(run a.sign '' PATH="$tmp/bin")"

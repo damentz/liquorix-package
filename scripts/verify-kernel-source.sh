@@ -5,19 +5,22 @@
 #
 # kernel.org signs the uncompressed tar, so the tarball is decompressed (xz, or python3's lzma when xz is missing)
 # and piped into gpg.  The signature is <dir of tarball>/linux-X.Y.tar.sign, downloaded from kernel.org when absent.
-# Keys come over WKD into a temporary GNUPGHOME, so no existing keyring is read or changed.  Trust is pinned by
-# primary key fingerprint: the tarball passes only if gpg reports a good signature (VALIDSIG) from an allowed key.
+# Keys come from kernel.org's pgpkeys repository (fetch-kernel-keys.sh) into a temporary GNUPGHOME, so no existing
+# keyring is read or changed.  Trust is pinned by primary key fingerprint: the tarball passes only if gpg reports a
+# good signature (VALIDSIG) from an allowed key.
 # gpg's exit code is not used, because a signature file may also hold signatures from keys we don't have.
 #
 # Environment overrides, for tests and offline use (none of them skips the check):
-#   KERNEL_KEYRING=<file>          import this keyring instead of fetching the keys over WKD
+#   KERNEL_KEYRING=<file>          import this keyring instead of fetching the keys
+#   KERNEL_KEYS_URL=<url>          where to fetch the keys from, see fetch-kernel-keys.sh
 #   KERNEL_SIGNERS="<fpr> <fpr>"   allowed primary key fingerprints, instead of Linus Torvalds and Greg Kroah-Hartman
 #   KERNEL_SIGN_URL=<url>          where to download the signature from (file:// works), when it isn't beside the tarball
 
 set -euo pipefail
 
+dir_script="$( dirname "$( readlink -f "${BASH_SOURCE[0]}" )" )"
 # shellcheck source=lib.sh
-source "$( cd "$( dirname "${BASH_SOURCE[0]}" )" && pwd )/lib.sh"
+source "$dir_script/lib.sh"
 
 if [[ $# -ne 2 ]]; then
     echo "Usage: ${0##*/} <tarball.tar.xz> <kernel series, e.g. 7.3>" >&2
@@ -88,12 +91,8 @@ if [[ -n "${KERNEL_KEYRING:-}" ]]; then
         exit 1
     fi
 else
-    # Carry on when one key fails to arrive: the other may be the signer.  If neither does, verification fails below.
-    if ! gpg --batch --auto-key-locate clear,wkd,nodefault --locate-keys torvalds@kernel.org gregkh@kernel.org \
-            > /dev/null 2> "$GNUPGHOME/import.log"; then
-        cat "$GNUPGHOME/import.log" >&2
-        log_warn "Fetching the kernel.org signing keys over WKD failed for at least one key"
-    fi
+    # Carry on when no key arrives: the verification below fails and says so, with gpg's reason
+    "$dir_script/fetch-kernel-keys.sh" "${signers[@]}" || true
 fi
 
 log_info "Verifying $tarball against $sig"
