@@ -2875,7 +2875,7 @@ index 654bb48499724..c546e821ce6b2 100644
  Historically, Linux guests have trusted Hyper-V to send well-formed
  and valid messages, and Linux drivers for synthetic devices did not
 diff --git a/Makefile b/Makefile
-index c61ea07ee5051..209809dd8ca18 100644
+index c61ea07ee5051..8d95900b25cca 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -1,9 +1,9 @@
@@ -2886,7 +2886,7 @@ index c61ea07ee5051..209809dd8ca18 100644
 -EXTRAVERSION =
 -NAME = Baby Opossum Posse
 +SUBLEVEL = 9
-+EXTRAVERSION = -lqx1
++EXTRAVERSION = -lqx2
 +NAME = Channeling Inner Peace for Peak Performance
  
  # *DOCUMENTATION*
@@ -240995,10 +240995,10 @@ index b1f1a367034ff..0c1f4f030509c 100644
  obj-y += build_utility.o
 diff --git a/kernel/sched/alt_core.c b/kernel/sched/alt_core.c
 new file mode 100644
-index 0000000000000..8c17a4fef5e92
+index 0000000000000..9f370552b0e75
 --- /dev/null
 +++ b/kernel/sched/alt_core.c
-@@ -0,0 +1,8290 @@
+@@ -0,0 +1,8305 @@
 +/*
 + *  kernel/sched/alt_core.c
 + *
@@ -242489,6 +242489,8 @@ index 0000000000000..8c17a4fef5e92
 +	 * After this, schedule() must not care about p->state any more.
 +	 */
 +	dequeue_task(p, rq, DEQUEUE_SLEEP);
++	if (!rq->nr_running)
++		rq_load_update(rq);
 +	__block_task(rq, p);
 +}
 +
@@ -243179,6 +243181,19 @@ index 0000000000000..8c17a4fef5e92
 +			new_cpu = preempt_cpu;
 +			goto out;
 +		}
++	}
++	if (wake_flags & WF_FORK) {
++		unsigned int nr, min_nr = UINT_MAX;
++		int i;
++
++		for_each_cpu_wrap(i, &allow_mask, prev_cpu) {
++			nr = cpu_rq(i)->nr_running;
++			if (nr < min_nr) {
++				min_nr = nr;
++				new_cpu = i;
++			}
++		}
++		goto out;
 +	}
 +	new_cpu = best_mask_cpu(prev_cpu, &allow_mask);
 +
@@ -244457,7 +244472,7 @@ index 0000000000000..8c17a4fef5e92
 +
 +	raw_spin_lock_irqsave(&p->pi_lock, flags);
 +	WRITE_ONCE(p->__state, TASK_RUNNING);
-+	rq = cpu_rq(select_task_rq(p, 0));
++	rq = cpu_rq(select_task_rq(p, WF_FORK));
 +	/*
 +	 * Fork balancing, do it here and not earlier because:
 +	 * - cpus_ptr can change in the fork path
@@ -255583,10 +255598,10 @@ index 156025ef81b75..c0c8b8862cbdc 100644
  	struct cpumask *trial, *old = NULL;
 diff --git a/kernel/sched/pds.h b/kernel/sched/pds.h
 new file mode 100644
-index 0000000000000..1bcfcd29373d8
+index 0000000000000..f8ee38d419679
 --- /dev/null
 +++ b/kernel/sched/pds.h
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,249 @@
 +#ifndef _KERNEL_SCHED_PDS_H
 +#define _KERNEL_SCHED_PDS_H
 +
@@ -255725,6 +255740,12 @@ index 0000000000000..1bcfcd29373d8
 +static inline bool sched_task_used_slice(const struct task_struct *p)
 +{
 +	return p->sched_time - p->wake_sched_time >=
++		4 * (sysctl_sched_base_slice - RESCHED_NS);
++}
++
++static inline bool sched_task_long_run(const struct task_struct *p)
++{
++	return p->sched_time - p->wake_sched_time >=
 +		2 * (sysctl_sched_base_slice - RESCHED_NS);
 +}
 +
@@ -255734,6 +255755,8 @@ index 0000000000000..1bcfcd29373d8
 +		u64 cap = (normal_policy(p->policy) && !sched_task_used_slice(p)) ?
 +			max(SCHED_NICE_DELTA(p) - (NICE_WIDTH / 8 + 1), 0) : 0;
 +
++		if (sched_task_long_run(p))
++			cap = min_t(u64, cap, 2);
 +		if (p->sleep_credit > cap)
 +			p->sleep_credit = cap;
 +		p->deadline = rq->time_edge + SCHED_EDGE_DELTA + SCHED_NICE_DELTA(p) -
@@ -255772,6 +255795,8 @@ index 0000000000000..1bcfcd29373d8
 +	s64 credit;
 +	u64 boost;
 +	bool used_slice = sched_task_used_slice(p);
++	bool long_run = sched_task_long_run(p);
++	bool rescue = false;
 +
 +	p->wake_sched_time = p->sched_time;
 +	if (used_slice) {
@@ -255784,9 +255809,12 @@ index 0000000000000..1bcfcd29373d8
 +		return;
 +
 +	if (p->credit_wake) {
++		u64 run = p->sched_time - p->credit_sched_time;
++
 +		p->wake_period += (s64)(now - p->credit_wake - p->wake_period) >> 3;
-+		if (p->sched_time - p->credit_sched_time > (u64)delta)
++		if (run > (u64)delta)
 +			used_slice = true;
++		rescue = run <= 2 * (u64)delta;
 +	}
 +	p->credit_wake = now;
 +	p->credit_sched_time = p->sched_time;
@@ -255797,9 +255825,15 @@ index 0000000000000..1bcfcd29373d8
 +		boost = max_t(u64, boost, 4);
 +	else if (p->wake_period <= (1ULL << (sched_boost_shift + 4)))
 +		boost = max_t(u64, boost, 3);
++	else
++		rescue = false;
 +	credit = SCHED_NICE_DELTA(p) - max_t(s64, NICE_WIDTH / 8 + 1,
 +					     SCHED_NICE_DELTA(p) - (s64)boost);
-+	credit = used_slice ? 0 : max_t(s64, credit, 0);
++	credit = max_t(s64, credit, 0);
++	if (used_slice)
++		credit = rescue ? min_t(s64, credit, 1) : 0;
++	if (long_run)
++		credit = min_t(s64, credit, 2);
 +
 +	p->deadline = min(p->deadline, (now >> sched_timeslice_shift) + SCHED_EDGE_DELTA +
 +				       SCHED_NICE_DELTA(p) - credit);
@@ -256265,7 +256299,7 @@ index c909ca0d8c87c..1e0109ec36b3f 100644
  }
  
 diff --git a/kernel/sched/syscalls.c b/kernel/sched/syscalls.c
-index b215b0ead9a60..4c30fdb4050dd 100644
+index b215b0ead9a60..aad1b299dbdfd 100644
 --- a/kernel/sched/syscalls.c
 +++ b/kernel/sched/syscalls.c
 @@ -16,6 +16,14 @@
@@ -256344,7 +256378,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  }
  
  /**
-@@ -248,11 +277,16 @@ static void __setscheduler_params(struct task_struct *p,
+@@ -248,10 +277,14 @@ static void __setscheduler_params(struct task_struct *p,
  
  	p->policy = policy;
  
@@ -256357,19 +256391,9 @@ index b215b0ead9a60..4c30fdb4050dd 100644
 +	p->static_prio = NICE_TO_PRIO(attr->sched_nice);
 +#endif /* CONFIG_SCHED_ALT */
  
-+#ifndef CONFIG_SCHED_ALT
  	/* rt-policy tasks do not have a timerslack */
  	if (rt_or_dl_task_policy(p)) {
- 		p->timer_slack_ns = 0;
-@@ -260,6 +294,7 @@ static void __setscheduler_params(struct task_struct *p,
- 		/* when switching back to non-rt policy, restore timerslack */
- 		p->timer_slack_ns = p->default_timer_slack_ns;
- 	}
-+#endif /* !CONFIG_SCHED_ALT */
- 
- 	/*
- 	 * __sched_setscheduler() ensures attr->sched_priority == 0 when
-@@ -268,7 +303,9 @@ static void __setscheduler_params(struct task_struct *p,
+@@ -268,7 +301,9 @@ static void __setscheduler_params(struct task_struct *p,
  	 */
  	p->rt_priority = attr->sched_priority;
  	p->normal_prio = normal_prio(p);
@@ -256379,7 +256403,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  }
  
  /*
-@@ -284,7 +321,7 @@ static bool check_same_owner(struct task_struct *p)
+@@ -284,7 +319,7 @@ static bool check_same_owner(struct task_struct *p)
  		uid_eq(cred->euid, pcred->uid));
  }
  
@@ -256388,7 +256412,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  static inline void __setscheduler_dl_pi(int newprio, int policy,
  			      struct task_struct *p,
  			      struct sched_change_ctx *scope)
-@@ -313,13 +350,14 @@ static inline void __setscheduler_dl_pi(int newprio, int policy,
+@@ -313,13 +348,14 @@ static inline void __setscheduler_dl_pi(int newprio, int policy,
  }
  #endif /* !CONFIG_RT_MUTEXES */
  
@@ -256405,7 +256429,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  
  	if (attr->sched_flags & SCHED_FLAG_UTIL_CLAMP_MIN) {
  		util_min = attr->sched_util_min;
-@@ -426,6 +464,7 @@ static inline int uclamp_validate(struct task_struct *p,
+@@ -426,6 +462,7 @@ static inline int uclamp_validate(struct task_struct *p,
  static void __setscheduler_uclamp(struct task_struct *p,
  				  const struct sched_attr *attr) { }
  #endif /* !CONFIG_UCLAMP_TASK */
@@ -256413,7 +256437,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  
  /*
   * Allow unprivileged RT tasks to decrease priority.
-@@ -436,11 +475,13 @@ static int user_check_sched_setscheduler(struct task_struct *p,
+@@ -436,11 +473,13 @@ static int user_check_sched_setscheduler(struct task_struct *p,
  					 const struct sched_attr *attr,
  					 int policy, int reset_on_fork)
  {
@@ -256427,7 +256451,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  
  	if (rt_policy(policy)) {
  		unsigned long rlim_rtprio = task_rlimit(p, RLIMIT_RTPRIO);
-@@ -455,6 +496,7 @@ static int user_check_sched_setscheduler(struct task_struct *p,
+@@ -455,6 +494,7 @@ static int user_check_sched_setscheduler(struct task_struct *p,
  			goto req_priv;
  	}
  
@@ -256435,7 +256459,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  	/*
  	 * Can't set/change SCHED_DEADLINE policy at all for now
  	 * (safest behavior); in the future we would like to allow
-@@ -472,6 +514,7 @@ static int user_check_sched_setscheduler(struct task_struct *p,
+@@ -472,6 +512,7 @@ static int user_check_sched_setscheduler(struct task_struct *p,
  		if (!is_nice_reduction(p, task_nice(p)))
  			goto req_priv;
  	}
@@ -256443,7 +256467,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  
  	/* Can't change other user's priorities: */
  	if (!check_same_owner(p))
-@@ -491,12 +534,22 @@ static int user_check_sched_setscheduler(struct task_struct *p,
+@@ -491,12 +532,22 @@ static int user_check_sched_setscheduler(struct task_struct *p,
  }
  
  int __sched_setscheduler(struct task_struct *p,
@@ -256468,7 +256492,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  	struct balance_callback *head;
  	struct rq_flags rf;
  	int reset_on_fork;
-@@ -506,6 +559,15 @@ int __sched_setscheduler(struct task_struct *p,
+@@ -506,6 +557,15 @@ int __sched_setscheduler(struct task_struct *p,
  
  	/* The pi code expects interrupts enabled */
  	BUG_ON(pi && in_interrupt());
@@ -256484,7 +256508,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  recheck:
  	/* Double check policy once rq lock held: */
  	if (policy < 0) {
-@@ -528,8 +590,12 @@ int __sched_setscheduler(struct task_struct *p,
+@@ -528,8 +588,12 @@ int __sched_setscheduler(struct task_struct *p,
  	 */
  	if (attr->sched_priority > MAX_RT_PRIO-1)
  		return -EINVAL;
@@ -256497,7 +256521,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  		return -EINVAL;
  
  	if (user) {
-@@ -545,6 +611,7 @@ int __sched_setscheduler(struct task_struct *p,
+@@ -545,6 +609,7 @@ int __sched_setscheduler(struct task_struct *p,
  			return retval;
  	}
  
@@ -256505,7 +256529,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  	/* Update task specific "requested" clamps */
  	if (attr->sched_flags & SCHED_FLAG_UTIL_CLAMP) {
  		retval = uclamp_validate(p, attr);
-@@ -560,6 +627,7 @@ int __sched_setscheduler(struct task_struct *p,
+@@ -560,6 +625,7 @@ int __sched_setscheduler(struct task_struct *p,
  		cpuset_locked = true;
  		cpuset_lock();
  	}
@@ -256513,7 +256537,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  
  	/*
  	 * Make sure no PI-waiters arrive (or leave) while we are
-@@ -579,23 +647,31 @@ int __sched_setscheduler(struct task_struct *p,
+@@ -579,23 +645,31 @@ int __sched_setscheduler(struct task_struct *p,
  		goto unlock;
  	}
  
@@ -256545,7 +256569,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  		if (attr->sched_flags & SCHED_FLAG_UTIL_CLAMP)
  			goto change;
  
-@@ -605,6 +681,7 @@ int __sched_setscheduler(struct task_struct *p,
+@@ -605,6 +679,7 @@ int __sched_setscheduler(struct task_struct *p,
  	}
  change:
  
@@ -256553,7 +256577,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  	if (user) {
  #ifdef CONFIG_RT_GROUP_SCHED
  		/*
-@@ -628,23 +705,27 @@ int __sched_setscheduler(struct task_struct *p,
+@@ -628,23 +703,27 @@ int __sched_setscheduler(struct task_struct *p,
  			 * the entire root_domain to become SCHED_DEADLINE. We
  			 * will also fail if there's no bandwidth available.
  			 */
@@ -256583,7 +256607,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  	/*
  	 * If setscheduling to SCHED_DEADLINE (or changing the parameters
  	 * of a SCHED_DEADLINE task) we need to check if enough bandwidth
-@@ -654,11 +735,16 @@ int __sched_setscheduler(struct task_struct *p,
+@@ -654,11 +733,16 @@ int __sched_setscheduler(struct task_struct *p,
  		retval = -EBUSY;
  		goto unlock;
  	}
@@ -256600,7 +256624,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  	if (pi) {
  		/*
  		 * Take priority boosted tasks into account. If the new
-@@ -672,21 +758,27 @@ int __sched_setscheduler(struct task_struct *p,
+@@ -672,21 +756,27 @@ int __sched_setscheduler(struct task_struct *p,
  			queue_flags &= ~DEQUEUE_MOVE;
  	}
  
@@ -256628,7 +256652,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  
  		if (scope->queued) {
  			/*
-@@ -731,8 +823,10 @@ static int _sched_setscheduler(struct task_struct *p, int policy,
+@@ -731,8 +821,10 @@ static int _sched_setscheduler(struct task_struct *p, int policy,
  		.sched_nice	= PRIO_TO_NICE(p->static_prio),
  	};
  
@@ -256639,7 +256663,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  
  	/* Fixup the legacy SCHED_RESET_ON_FORK hack. */
  	if ((policy != SETPARAM_POLICY) && (policy & SCHED_RESET_ON_FORK)) {
-@@ -913,13 +1007,18 @@ static int sched_copy_attr(struct sched_attr __user *uattr, struct sched_attr *a
+@@ -913,13 +1005,18 @@ static int sched_copy_attr(struct sched_attr __user *uattr, struct sched_attr *a
  
  static void get_params(struct task_struct *p, struct sched_attr *attr, unsigned int flags)
  {
@@ -256659,7 +256683,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  	}
  }
  
-@@ -1106,6 +1205,7 @@ SYSCALL_DEFINE4(sched_getattr, pid_t, pid, struct sched_attr __user *, uattr,
+@@ -1106,6 +1203,7 @@ SYSCALL_DEFINE4(sched_getattr, pid_t, pid, struct sched_attr __user *, uattr,
  
  int dl_task_check_affinity(struct task_struct *p, const struct cpumask *mask)
  {
@@ -256667,7 +256691,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  	/*
  	 * If the task isn't a deadline task or admission control is
  	 * disabled then we don't care about affinity changes.
-@@ -1129,6 +1229,7 @@ int dl_task_check_affinity(struct task_struct *p, const struct cpumask *mask)
+@@ -1129,6 +1227,7 @@ int dl_task_check_affinity(struct task_struct *p, const struct cpumask *mask)
  	guard(rcu)();
  	if (!cpumask_subset(task_rq(p)->rd->span, mask))
  		return -EBUSY;
@@ -256675,7 +256699,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  
  	return 0;
  }
-@@ -1152,9 +1253,11 @@ int __sched_setaffinity(struct task_struct *p, struct affinity_context *ctx)
+@@ -1152,9 +1251,11 @@ int __sched_setaffinity(struct task_struct *p, struct affinity_context *ctx)
  	ctx->new_mask = new_mask;
  	ctx->flags |= SCA_CHECK;
  
@@ -256687,7 +256711,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  
  	retval = __set_cpus_allowed_ptr(p, ctx);
  	if (retval)
-@@ -1334,13 +1437,34 @@ SYSCALL_DEFINE3(sched_getaffinity, pid_t, pid, unsigned int, len,
+@@ -1334,13 +1435,34 @@ SYSCALL_DEFINE3(sched_getaffinity, pid_t, pid, unsigned int, len,
  
  static void do_sched_yield(void)
  {
@@ -256723,7 +256747,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  
  	preempt_disable();
  	rq_unlock_irq(rq, &rf);
-@@ -1409,6 +1533,9 @@ EXPORT_SYMBOL(yield);
+@@ -1409,6 +1531,9 @@ EXPORT_SYMBOL(yield);
   */
  int __sched yield_to(struct task_struct *p, bool preempt)
  {
@@ -256733,7 +256757,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  	struct task_struct *curr;
  	struct rq *rq, *p_rq;
  	int yielded = 0;
-@@ -1455,6 +1582,7 @@ int __sched yield_to(struct task_struct *p, bool preempt)
+@@ -1455,6 +1580,7 @@ int __sched yield_to(struct task_struct *p, bool preempt)
  		schedule();
  
  	return yielded;
@@ -256741,7 +256765,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  }
  EXPORT_SYMBOL_GPL(yield_to);
  
-@@ -1475,7 +1603,9 @@ SYSCALL_DEFINE1(sched_get_priority_max, int, policy)
+@@ -1475,7 +1601,9 @@ SYSCALL_DEFINE1(sched_get_priority_max, int, policy)
  	case SCHED_RR:
  		ret = MAX_RT_PRIO-1;
  		break;
@@ -256751,7 +256775,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  	case SCHED_NORMAL:
  	case SCHED_BATCH:
  	case SCHED_IDLE:
-@@ -1503,7 +1633,9 @@ SYSCALL_DEFINE1(sched_get_priority_min, int, policy)
+@@ -1503,7 +1631,9 @@ SYSCALL_DEFINE1(sched_get_priority_min, int, policy)
  	case SCHED_RR:
  		ret = 1;
  		break;
@@ -256761,7 +256785,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  	case SCHED_NORMAL:
  	case SCHED_BATCH:
  	case SCHED_IDLE:
-@@ -1515,7 +1647,9 @@ SYSCALL_DEFINE1(sched_get_priority_min, int, policy)
+@@ -1515,7 +1645,9 @@ SYSCALL_DEFINE1(sched_get_priority_min, int, policy)
  
  static int sched_rr_get_interval(pid_t pid, struct timespec64 *t)
  {
@@ -256771,7 +256795,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  	int retval;
  
  	if (pid < 0)
-@@ -1530,6 +1664,7 @@ static int sched_rr_get_interval(pid_t pid, struct timespec64 *t)
+@@ -1530,6 +1662,7 @@ static int sched_rr_get_interval(pid_t pid, struct timespec64 *t)
  		if (retval)
  			return retval;
  
@@ -256779,7 +256803,7 @@ index b215b0ead9a60..4c30fdb4050dd 100644
  		scoped_guard (task_rq_lock, p) {
  			struct rq *rq = scope.rq;
  			if (p->sched_class->get_rr_interval)
-@@ -1538,6 +1673,13 @@ static int sched_rr_get_interval(pid_t pid, struct timespec64 *t)
+@@ -1538,6 +1671,13 @@ static int sched_rr_get_interval(pid_t pid, struct timespec64 *t)
  	}
  
  	jiffies_to_timespec64(time_slice, t);
@@ -257725,10 +257749,18 @@ index ed455b53513be..2ecca4835d53f 100644
  
  unlock:
 diff --git a/kernel/trace/ftrace.c b/kernel/trace/ftrace.c
-index 673a54fdf3929..164fbc07bce05 100644
+index 673a54fdf3929..8b37b5365a20b 100644
 --- a/kernel/trace/ftrace.c
 +++ b/kernel/trace/ftrace.c
-@@ -4426,9 +4426,9 @@ subsys_initcall(ftrace_check_for_weak_functions);
+@@ -26,6 +26,7 @@
+ #include <linux/uaccess.h>
+ #include <linux/bsearch.h>
+ #include <linux/module.h>
++#include <linux/module_symbol.h>
+ #include <linux/ftrace.h>
+ #include <linux/sysctl.h>
+ #include <linux/slab.h>
+@@ -4426,9 +4427,9 @@ subsys_initcall(ftrace_check_for_weak_functions);
  
  static int print_rec(struct seq_file *m, unsigned long ip)
  {
@@ -257740,6 +257772,145 @@ index 673a54fdf3929..164fbc07bce05 100644
  	const char *ret;
  
  	ret = kallsyms_lookup(ip, NULL, &offset, &modname, str);
+@@ -8010,8 +8011,129 @@ void ftrace_release_mod(struct module *mod)
+ 	}
+ }
+ 
++#ifdef FTRACE_MCOUNT_MAX_OFFSET
++/*
++ * ftrace_module_enable() validates every record with test_for_valid_rec(),
++ * which walks the whole symbol table of a module for each address in it, so a
++ * large module loads in quadratic time.  Search a sorted copy of the symbol
++ * addresses instead, the way get_symbol_pos() searches the kallsyms table.
++ * The array is an accelerator only; records it cannot resolve are tested the
++ * old way, so the verdict does not change.
++ */
++struct ftrace_mod_syms {
++	unsigned int	nr;
++	unsigned long	addr[];	/* sorted, @nr entries */
++};
++
++static int ftrace_mod_syms_cmp(const void *a, const void *b)
++{
++	unsigned long va = *(const unsigned long *)a;
++	unsigned long vb = *(const unsigned long *)b;
++
++	return (va > vb) - (va < vb);
++}
++
++static struct ftrace_mod_syms *ftrace_mod_syms_alloc(struct module *mod)
++{
++	struct mod_kallsyms *kallsyms;
++	struct ftrace_mod_syms *syms;
++	unsigned int i, nr = 0;
++
++	/*
++	 * mod->kallsyms stays valid until do_init_module() replaces it later
++	 * in this thread, so no RCU read-side section is needed.
++	 */
++	kallsyms = rcu_dereference_raw(mod->kallsyms);
++
++	if (!kallsyms || kallsyms->num_symtab < 2)
++		return NULL;
++
++	syms = kvmalloc(struct_size(syms, addr, kallsyms->num_symtab),
++			GFP_KERNEL);
++	if (!syms)
++		return NULL;
++
++	/* The symbols find_kallsyms_symbol() would consider. */
++	for (i = 1; i < kallsyms->num_symtab; i++) {
++		const Elf_Sym *sym = &kallsyms->symtab[i];
++		const char *name = kallsyms->strtab + sym->st_name;
++
++		if (sym->st_shndx == SHN_UNDEF || !*name ||
++		    is_mapping_symbol(name))
++			continue;
++
++		syms->addr[nr++] = kallsyms_symbol_value(sym);
++	}
++	syms->nr = nr;
++
++	if (nr > 1)
++		sort(syms->addr, nr, sizeof(syms->addr[0]), ftrace_mod_syms_cmp,
++		     NULL);
++
++	return syms;
++}
++
++/* The verdict test_for_valid_rec() would give, without walking the table. */
++static bool ftrace_mod_rec_is_valid(struct module *mod,
++				    const struct ftrace_mod_syms *syms,
++				    struct dyn_ftrace *rec)
++{
++	unsigned long base, best;
++	unsigned int lo, hi;
++
++	if (!syms)
++		return test_for_valid_rec(rec) != 0;
++
++	/* A record is in executable memory; anything else kallsyms answers. */
++	if (within_module_mem_type(rec->ip, mod, MOD_TEXT))
++		base = (unsigned long)mod->mem[MOD_TEXT].base;
++	else if (within_module_mem_type(rec->ip, mod, MOD_INIT_TEXT))
++		base = (unsigned long)mod->mem[MOD_INIT_TEXT].base;
++	else
++		return test_for_valid_rec(rec) != 0;
++
++	/* The closest address at or below @rec->ip, if there is one. */
++	best = 0;
++	for (lo = 0, hi = syms->nr; lo < hi; ) {
++		unsigned int mid = lo + (hi - lo) / 2;
++
++		if (syms->addr[mid] <= rec->ip)
++			lo = mid + 1;
++		else
++			hi = mid;
++	}
++	if (lo)
++		best = syms->addr[lo - 1];
++
++	/*
++	 * No symbol, or only ones below @base: let kallsyms_lookup() answer,
++	 * as it also looks in the BPF and ftrace trampoline tables.
++	 */
++	if (best < base)
++		return test_for_valid_rec(rec) != 0;
++
++	return rec->ip - best <= FTRACE_MCOUNT_MAX_OFFSET;
++}
++#else
++struct ftrace_mod_syms;
++
++static inline struct ftrace_mod_syms *ftrace_mod_syms_alloc(struct module *mod)
++{
++	return NULL;
++}
++
++static inline bool ftrace_mod_rec_is_valid(struct module *mod,
++					   const struct ftrace_mod_syms *syms,
++					   struct dyn_ftrace *rec)
++{
++	return test_for_valid_rec(rec) != 0;
++}
++#endif /* FTRACE_MCOUNT_MAX_OFFSET */
++
+ void ftrace_module_enable(struct module *mod)
+ {
++	struct ftrace_mod_syms *syms __free(kvfree) =
++		ftrace_disabled ? NULL : ftrace_mod_syms_alloc(mod);
+ 	struct dyn_ftrace *rec;
+ 	struct ftrace_page *pg;
+ 
+@@ -8050,7 +8172,7 @@ void ftrace_module_enable(struct module *mod)
+ 		cond_resched();
+ 
+ 		/* Weak functions should still be ignored */
+-		if (!test_for_valid_rec(rec)) {
++		if (!ftrace_mod_rec_is_valid(mod, syms, rec)) {
+ 			/* Clear all other flags. Should not be enabled anyway */
+ 			rec->flags = FTRACE_FL_DISABLED;
+ 			continue;
 diff --git a/kernel/trace/ring_buffer.c b/kernel/trace/ring_buffer.c
 index 9c4e40847e430..31872efb5f4e5 100644
 --- a/kernel/trace/ring_buffer.c
